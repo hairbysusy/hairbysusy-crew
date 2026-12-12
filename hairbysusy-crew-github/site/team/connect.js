@@ -71,6 +71,7 @@
     clientListeners.slice().forEach(function (cb) { try { cb(clone(clients || [])); } catch (e) { console.error(e); } });
   }
   var loaded = false, queue = [], busy = false, epoch = 0, idleWaiters = [], resync = false;
+  var texting = false; // texts from the Hairbysusy number: the server says when they're switched on
 
   function snapshot(col) {
     var docs = [];
@@ -81,11 +82,13 @@
     listeners[col].slice().forEach(function (l) { try { l.cb(snapshot(col)); } catch (e) { console.error(e); } });
   }
   function apply(data) {
+    var flipped = texting !== (data.texting === true);
+    texting = data.texting === true;
     ['crew', 'jobs'].forEach(function (col) {
       var next = new Map((data[col] || []).map(function (x) { return [x.id, x.data]; }));
       var before = JSON.stringify(Array.from(store[col]));
       store[col] = next;
-      if (!loaded || JSON.stringify(Array.from(next)) !== before) emit(col);
+      if (!loaded || flipped || JSON.stringify(Array.from(next)) !== before) emit(col);
     });
     loaded = true;
     if (data.clients !== null && data.clients !== undefined) {
@@ -220,6 +223,13 @@
       onClients: function (cb) { clientListeners.push(cb); if (clients) queueMicrotask(function () { cb(clone(clients)); }); },
       // A client's voice note for a job: { type, secs, data (base64) }. Only the team can fetch it.
       voice: function (id) { return call('voice?id=' + encodeURIComponent(id)); },
+      // Texts from the Hairbysusy number. The server sends them and saves who was texted;
+      // the list reloads right after. Answers { sent: [ids], failed: [...], skipped: [...] }.
+      texting: function () { return texting; },
+      text: async function (body) {
+        try { return await call('text', body); }
+        finally { refresh(); }
+      },
       // A change to a client job: saved on the server first, then shown.
       client: async function (body) {
         var r = await call('client', body);

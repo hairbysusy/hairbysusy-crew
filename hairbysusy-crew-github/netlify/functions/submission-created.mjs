@@ -12,12 +12,14 @@
 //   WIX_API_KEY             a Wix API key with Contacts permissions. Secret: paste it in Netlify yourself.
 //   WIX_SITE_ID             optional: the Hair By Susy site id is built in below (it isn't secret)
 //   SENT_API_KEY            the key from the Sent dashboard. Secret: paste it in Netlify yourself.
-//   SENT_ALERT_TEMPLATE_ID  the id of the approved "new application" template in Sent
-//   ALERT_TO                who gets the text, in +country format, separated by commas
-// Each job switches on only when its variables are set. The application is saved in Netlify either way.
+//   ALERT_TO                who gets the text: US numbers in +1 format, separated by commas
+// The text goes out from the Hairbysusy number once texting is switched on (TEXTS_ON in
+// netlify/lib/team/texts.mjs). Each job switches on only when its variables are set. The
+// application is saved in Netlify either way.
 
 import { randomBytes } from 'node:crypto';
 import { addToInbox } from '../lib/team/wix.mjs';
+import { TEMPLATES, textsReady, usNumber, sendText } from '../lib/team/texts.mjs';
 
 const clean = (value, max) =>
   String(value ?? '')
@@ -165,40 +167,25 @@ async function addToTeamInbox(payload, d) {
 }
 
 async function textAlert(payload, d) {
-  const { SENT_API_KEY, SENT_ALERT_TEMPLATE_ID, ALERT_TO } = process.env;
-  if (!SENT_API_KEY || !SENT_ALERT_TEMPLATE_ID || !ALERT_TO) {
-    console.log('crew alert: texting is not set up yet');
+  if (!textsReady()) {
+    console.log('crew alert: texting is not switched on yet');
     return;
   }
-  const to = ALERT_TO.split(',').map((n) => n.trim()).filter((n) => /^\+\d{8,15}$/.test(n));
+  const to = [...new Set(String(process.env.ALERT_TO || '').split(',').map(usNumber).filter(Boolean))].slice(0, 5);
   if (!to.length) {
-    console.log('crew alert: ALERT_TO has no valid numbers');
+    console.log('crew alert: ALERT_TO has no US numbers');
     return;
   }
-  const request = {
-    to,
-    template: {
-      id: SENT_ALERT_TEMPLATE_ID,
-      parameters: {
-        name: clean(d.name, 40) || 'Someone',
-        locations: clean(d.locations || d.city, 60) || 'no location given',
-        role: clean(d.role, 20) || 'role not given',
-      },
-    },
-    channel: ['sms', 'whatsapp'],
+  const parameters = {
+    name: clean(d.name, 40) || 'Someone',
+    locations: clean(d.locations || d.city, 60) || 'no location given',
+    role: clean(d.role, 20) || 'role not given',
   };
-  const res = await fetch('https://api.sent.dm/v3/messages', {
-    method: 'POST',
-    headers: {
-      'x-api-key': SENT_API_KEY,
-      'Content-Type': 'application/json',
-      // Same application never texts twice, even if Netlify retries.
-      'Idempotency-Key': 'crew-application-' + (clean(payload.id, 64) || crypto.randomUUID()),
-    },
-    body: JSON.stringify(request),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) console.log('crew alert: Sent answered ' + res.status);
+  // Same application never texts twice, even if Netlify retries.
+  const base = 'crew-application-' + (clean(payload.id, 64).replace(/[^A-Za-z0-9_-]/g, '') || randomBytes(9).toString('hex'));
+  const results = await Promise.all(to.map((n, i) => sendText({ to: n, template: TEMPLATES.application, parameters, key: base + '-' + i })));
+  const failed = results.filter((r) => !r.ok);
+  if (failed.length) console.log('crew alert: ' + failed.length + ' of ' + to.length + ' texts not sent (' + failed[0].why + ')');
 }
 
 export async function handler(event) {

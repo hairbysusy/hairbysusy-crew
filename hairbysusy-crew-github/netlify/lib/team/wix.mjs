@@ -101,6 +101,7 @@ export async function writeRecord(colKey, id, makeDoc, email) {
     const current = await getRecord(colKey, id);
     const next = makeDoc(current ? current.doc : null);
     if (next === null) { const e = new Error('not_found'); e.code = 'not_found'; throw e; }
+    if (current && next === current.doc) return next; // handed back unchanged: nothing to save
     try {
       if (current) await replaceIfUnchanged(colKey, id, next, current.rev, email);
       else await insertRecord(colKey, id, next, email);

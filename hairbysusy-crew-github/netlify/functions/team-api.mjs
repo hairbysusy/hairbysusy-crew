@@ -11,6 +11,7 @@
 //   ALLOWED_EMAILS        the Google accounts that may sign in, separated by commas
 //   WIX_API_KEY           Wix API key (already used by the sign-up form). Secret.
 //   TEAM_HOST             optional, defaults to team.hairbysusy.com
+//   SENT_API_KEY          for job texts through Sent (see netlify/lib/team/texts.mjs). Secret.
 
 import { randomBytes, createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { allowedEmails, googleConfig, teamHost, teamOrigin, redirectUri, SESSION_DAYS } from '../lib/team/config.mjs';
@@ -25,6 +26,9 @@ import { listJobs, updateJob, getJob } from '../lib/book/store.mjs';
 import { getVoice } from '../lib/book/voice.mjs';
 import { clientLink, stylistLink, linksReady } from '../lib/book/links.mjs';
 import { teamChange, FlowError, JOB_ID_RE, PID_RE } from '../lib/book/flow.mjs';
+import {
+  TEMPLATES, MAX_PER_REQUEST, textsReady, whyNotTextable, usNumber, offerParams, noticeParams, sendAll, hasDate,
+} from '../lib/team/texts.mjs';
 
 const SESSION_COOKIE = '__Host-hbs_s';
 const LOGIN_COOKIE = '__Host-hbs_login';
@@ -188,6 +192,7 @@ async function loadAll() {
     listJobs().catch((e) => { console.error('team: client jobs did not load', e && (e.code || e.message)); return null; }),
   ]);
   return {
+    texting: textsReady(),
     crew: crew.map((r) => ({ id: r.id, data: r.doc })),
     jobs: jobs.map((r) => ({ id: r.id, data: r.doc })),
     clients: clients === null ? null : clients.map((c) => clientOut(c, crew)),
@@ -288,6 +293,83 @@ async function clientChange(body, user, context) {
   return { id, data: saved.doc };
 }
 
+/* ---------------- job texts (Sent) ---------------- */
+
+// kind: offer (the job itself, to people not asked yet), booked (the written confirmation),
+// filled (to the others, once everyone needed is booked), cancelled (to everyone still holding the time).
+const TEXT_KINDS = new Set(['offer', 'booked', 'filled', 'cancelled']);
+const TOLD = { booked: 'confirmed_at', filled: 'filled_told_at', cancelled: 'cancelled_told_at' };
+
+function wantsText(kind, x) {
+  const st = x.state || 'to_ask';
+  if (kind === 'offer') return st === 'to_ask';
+  if (kind === 'booked') return st === 'booked' && !x.confirmed_at;
+  if (kind === 'filled') return (st === 'yes' || st === 'asked') && !x.filled_told_at;
+  return ['booked', 'yes', 'asked'].includes(st) && !x.cancelled_told_at;
+}
+
+async function sendJobTexts(body, user, context) {
+  const { id, kind } = body || {};
+  if (typeof id !== 'string' || !ID_RE.test(id)) throw new Invalid('bad id');
+  if (!TEXT_KINDS.has(kind)) throw new Invalid('bad request');
+  let only = null;
+  if (body.pids !== undefined) {
+    if (!Array.isArray(body.pids) || body.pids.length > MAX_PER_REQUEST || !body.pids.every((p) => typeof p === 'string' && ID_RE.test(p))) throw new Invalid('bad people');
+    only = new Set(body.pids);
+  }
+  if (!textsReady()) { const e = new Error('texts_off'); e.code = 'texts_off'; throw e; }
+  const [job, crew] = await Promise.all([getRecord('jobs', id), listRecords('crew')]);
+  if (!job) { const e = new Error('not_found'); e.code = 'not_found'; throw e; }
+  const d = job.doc;
+  if (d.sample) throw new Invalid('example job');
+  if (!hasDate(d)) throw new Invalid('job has no date');
+  if (kind === 'offer' && (d.status === 'cancelled' || d.status === 'filled')) throw new Invalid('job closed');
+  if (kind === 'cancelled' && d.status !== 'cancelled') throw new Invalid('job not cancelled');
+  if (d.date && d.date < new Date(Date.now() - 86400000).toISOString().slice(0, 10)) throw new Invalid('job date passed');
+
+  const byId = new Map(crew.map((r) => [r.id, r.doc]));
+  const items = [], order = [], skipped = [];
+  for (const [pid, x] of Object.entries(d.people || {})) {
+    if ((only && !only.has(pid)) || !wantsText(kind, x)) continue;
+    const p = byId.get(pid);
+    const why = whyNotTextable(p);
+    if (why) { skipped.push({ pid, why }); continue; }
+    items.push({
+      to: usNumber(p.phone),
+      template: TEMPLATES[kind],
+      parameters: kind === 'offer' ? offerParams(d, p) : noticeParams(d, p),
+      key: 'hbs-' + kind + '-' + id + '-' + pid, // the same text never goes to the same person twice
+    });
+    order.push(pid);
+  }
+  if (items.length > MAX_PER_REQUEST) throw new Invalid('too many at once');
+
+  const results = items.length ? await sendAll(items) : [];
+  const now = new Date().toISOString();
+  const sent = [], failed = [];
+  results.forEach((r, i) => (r.ok ? sent.push({ pid: order[i], id: r.id }) : failed.push({ pid: order[i], why: r.why })));
+  if (sent.length) {
+    await writeRecord('jobs', id, (cur) => {
+      if (!cur) return null;
+      const next = { ...cur, people: { ...(cur.people || {}) } };
+      for (const s of sent) {
+        const x = next.people[s.pid];
+        if (!x) continue;
+        const y = { ...x, sms: { ...(x.sms || {}), [kind]: { id: s.id, at: now } } };
+        if (kind === 'offer') { if ((y.state || 'to_ask') === 'to_ask') Object.assign(y, { state: 'asked', asked_at: now, via: 'text' }); }
+        else y[TOLD[kind]] = now;
+        next.people[s.pid] = y;
+      }
+      if (kind === 'offer' && (!cur.status || cur.status === 'draft')) Object.assign(next, { status: 'sent', sent_at: cur.sent_at || now, sent_by: cur.sent_by || 'text' });
+      if (kind === 'filled' && cur.status !== 'filled' && cur.status !== 'cancelled') Object.assign(next, { status: 'filled', closed_at: cur.closed_at || now });
+      return checkSize(next);
+    }, user.email);
+  }
+  later(context, logActivity(user.email, 'texted ' + kind, 'jobs/' + id,
+    sent.length + ' sent' + (failed.length ? ', ' + failed.length + ' failed' : '') + (skipped.length ? ', ' + skipped.length + ' not set up for texts' : '')));
+  return { sent: sent.map((s) => s.pid), failed, skipped };
+}
+
 /* ---------------- router ---------------- */
 
 function failure(e) {
@@ -295,6 +377,7 @@ function failure(e) {
   if (e && e.code === 'not_found') return json(404, { error: 'not_found' });
   if (e && e.code === 'busy') return json(409, { error: 'busy' });
   if (e && e.code === 'wix_not_set') return json(503, { error: 'wix_not_set' });
+  if (e && e.code === 'texts_off') return json(409, { error: 'texts_off' });
   if (e instanceof WixError) {
     console.error('team: wix answered', e.status, e.code);
     return json(502, { error: 'wix', status: e.status, detail: e.text.slice(0, 600) });
@@ -326,6 +409,7 @@ export default async (req, context) => {
     if (route === 'write' && method === 'POST') { await write(await readJson(req), user, context); return json(200, { ok: true }); }
     if (route === 'wix' && method === 'POST') return json(200, { ok: true, result: await contactsOp(await readJson(req)) });
     if (route === 'client' && method === 'POST') return json(200, { ok: true, job: await clientChange(await readJson(req), user, context) });
+    if (route === 'text' && method === 'POST') return json(200, { ok: true, ...(await sendJobTexts(await readJson(req), user, context)) });
     if (route === 'voice' && method === 'GET') {
       const id = url.searchParams.get('id');
       const note = await clientVoice(id);
