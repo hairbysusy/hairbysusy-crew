@@ -187,7 +187,6 @@
     rate(){ return true; },
     review(){
       let ok = true;
-      if (!$('consent').checked) { setErr('consent', 'Check the box so Susy can text you about jobs.'); ok = false; }
       if (!$('commit').checked) { setErr('commit', 'Check the box to confirm you understand the rule.'); ok = false; }
       return ok;
     }
