@@ -15,7 +15,8 @@ The test link for the client pages is https://hairbysusy-crew.netlify.app/book/ 
 - `site/team/`: the team app's page (no data in it; it loads everything after sign-in)
 - `netlify/functions/submission-created.mjs`: runs on every new application
 - `netlify/functions/team-api.mjs`: the team app's server at `/api/team/*`
-- `netlify/lib/team/`: shared server code (Google sign-in check, Wix storage, Wix Contacts)
+- `netlify/functions/sent-webhook.mjs`: takes texts back from the crew (YES, NO, STOP) at `/api/sent/webhook`
+- `netlify/lib/team/`: shared server code (Google sign-in check, Wix storage, Wix Contacts, texts through Sent in `texts.mjs`)
 - `site/book/`: the HBS client pages: home, post a job (six steps), the client's private job page, each stylist's private job page (`/book/s/`), terms and privacy summaries
 - `netlify/functions/book-api.mjs`: the client pages' server at `/api/book/*` (post, pay, the client's job, the address, the stylist's job and her answer)
 - `netlify/lib/book/`: the job rules and booking fee (`rules.mjs`), Wix storage (`store.mjs`), the Wix Payments checkout (`pay.mjs`), what happens after payment (`flow.mjs`), the signed private links (`links.mjs`) and client voice notes (`voice.mjs`)
@@ -41,7 +42,9 @@ Set these in Netlify under Project configuration > Environment variables, with t
 | `GOOGLE_CLIENT_ID` | OAuth client ID (Google Cloud > Credentials, type Web application) | no |
 | `GOOGLE_CLIENT_SECRET` | that client's secret | yes |
 | `ALLOWED_EMAILS` | the Google accounts that may sign in, separated by commas | no |
-| `SENT_API_KEY`, `SENT_ALERT_TEMPLATE_ID`, `ALERT_TO` | text alerts for new applications | key: yes |
+| `SENT_API_KEY` | Sent organization API key: job texts to the crew and the new-application alert | yes |
+| `SENT_WEBHOOK_SECRET` | the signing secret of the Sent webhook (starts with `whsec_`), so only Sent can deliver replies | yes |
+| `ALERT_TO` | US numbers in +1 format, separated by commas, that get a text for each new application | no, but keep personal numbers out of this repository |
 
 Changes to variables take effect on the next deploy.
 
@@ -54,6 +57,15 @@ Changes to variables take effect on the next deploy.
 - The Wix key never reaches a browser. The app can ask Wix for eight crew-only things, and gets back only the fields it needs.
 
 Updates pushed to the main branch are published automatically.
+
+## Job texts to the On-Call Team (Sent)
+
+Texts go out from the number of the "Hairbysusy" sender profile in Sent (a US 10DLC number registered with the carriers for job availability texts), only from the team app's server, and only with templates Sent has approved: job offer, booked, filled, cancelled, and the new-application alert. The template ids and the profile id are in `netlify/lib/team/texts.mjs`.
+
+- **Who gets texts:** approved crew who ticked the texting box on the sign-up form, with a US number, who haven't replied STOP. Everyone else is emailed or texted from the team's own phone, as before. The crew record shows each person's texting status.
+- **Sending:** **Job available** texts everyone it can and opens Gmail for the rest; each job card has **Text** for anyone not asked yet; **Let people know** texts the booked confirmation, filled and cancelled notices. The server texts each person once per message (Sent idempotency keys), even if a request is repeated, and saves who was texted on the job.
+- **Replies:** Sent delivers texts back to `/api/sent/webhook`, signed (Standard Webhooks, HMAC-SHA256, 5 minutes). A text is matched to the crew member by number and to the job they were most recently asked about. YES or NO sets their answer; anything else is saved as their reply for the team to read. A booked person's answer never changes by text. STOP and START switch texts off and on for that person. Texts not about a job are kept on the crew record; numbers not on the crew are logged by their last 4 digits only. A text that couldn't be delivered is marked on the job.
+- **Switching it on:** texts stay off until `TEXTS_ON` in `netlify/lib/team/texts.mjs` is `true` and `SENT_API_KEY` is set. Before that: Sent approves the 10DLC registration and the templates and assigns the number; a webhook in the Sent dashboard sends `message` (received, failed, blocked, filtered) and `contact` (opt_in, opt_out) events to `https://team.hairbysusy.com/api/sent/webhook`, and its signing secret goes in `SENT_WEBHOOK_SECRET`.
 
 ## HBS client pages: how the booking fee works
 

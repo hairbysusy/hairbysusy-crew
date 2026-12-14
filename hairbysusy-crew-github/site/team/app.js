@@ -12,7 +12,7 @@
   let view = 'jobs', statusF = 'all', q = '', openId = null;
 
   /* ---------- helpers ---------- */
-  function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2000); }
+  function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), Math.min(7000, Math.max(2000, String(t).length * 55))); }
   async function copy(text, okMsg){
     try { await navigator.clipboard.writeText(text); toast(okMsg); }
     catch(e){ toast('Copy is blocked here. Press and hold to copy instead.'); }
@@ -74,6 +74,52 @@
         '\n\nAre you available? Reply YES or NO to this email. If you\u2019re booked, Susy will call you with the brief.' +
         '\n\nReplying YES is a commitment. If you back out within 24 hours of the job or don\u2019t show up, you\u2019ll be permanently removed from the team.\n\nHairbysusy'
     };
+  }
+  /* ---------- texts from the Hairbysusy number (Sent), once the server switches them on ---------- */
+  const texting = () => { try { return !!(team && team.texting && team.texting()); } catch(e){ return false; } };
+  const usNum = ph => { let d = String(ph || '').replace(/[^\d+]/g, ''); const plus = d.startsWith('+'); d = d.replace(/\+/g, ''); if (!plus && d.length === 10) d = '1' + d; return /^1[2-9]\d{2}[2-9]\d{6}$/.test(d) ? d : ''; };
+  // The server's rule: approved, agreed to texts on the sign-up form, hasn't replied STOP, US number.
+  const textable = p => !!p && !p.sample && p.status === 'approved' && p.sms_consent === true && p.sms_opt_out !== true && !!usNum(p.phone);
+  const canText = p => texting() && textable(p);
+  // What the Sent templates say, word for word (shown before sending).
+  const tplWhen = j => dayLabel(j.date, true) + (j.time ? ' at ' + timeLabel(j.time) : '');
+  function offerText(j, name){
+    let det = String(j.details || '').replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120); if (det && !/[.!?]$/.test(det)) det += '.';
+    return 'HairBySusy: Hi ' + (name || 'there') + ', Susy has a job in ' + cityName(j.city) + ' on ' + tplWhen(j) + '. ' + (det || 'Details on the call.') + ' Are you available? Reply YES or NO. Reply STOP to opt out.';
+  }
+  function noticeSms(kind, j, name){
+    const lead = 'HairBySusy: Hi ' + (name || 'there') + ', ', where = cityName(j.city), when = tplWhen(j);
+    if (kind === 'booked') return lead + "you're booked for Susy's job in " + where + ' on ' + when + ". This is a confirmed job. If you back out within 24 hours of it or don't show up, you'll be removed from the team. Reply STOP to opt out.";
+    if (kind === 'filled') return lead + 'the job in ' + where + ' on ' + when + " has been filled, so you don't need to hold that time. Thank you for replying. Reply STOP to opt out.";
+    return lead + 'the job in ' + where + ' on ' + when + " has been cancelled, so you don't need to hold that time. This doesn't count against you. Reply STOP to opt out.";
+  }
+  // Sends through the server, 20 people per request. kind: offer, booked, filled, cancelled.
+  async function sendTexts(id, kind, pids, btn){
+    if (!team || !team.text || !pids.length) return null;
+    const label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+    const all = { sent: [], failed: [], skipped: [] };
+    try {
+      for (let i = 0; i < pids.length; i += 20) {
+        const r = await team.text({ id, kind, pids: pids.slice(i, i + 20) });
+        ['sent', 'failed', 'skipped'].forEach(k => all[k].push(...((r && r[k]) || [])));
+      }
+      return all;
+    } catch(e){
+      const done = all.sent.length ? 'Texted ' + all.sent.length + ', then ' : '';
+      toast(done + (e.code === 'texts_off' ? 'texting isn\u2019t switched on yet, so nothing was sent.' : e.code === 'offline' ? 'no connection. Nothing else was sent.' : e.code === 'signed_out' ? 'you\u2019re signed out. Sign in again.' : e.code === 'invalid' ? 'texts can\u2019t go out for this job.' : 'the texts didn\u2019t send. Try again.').replace(/^./, c => c.toUpperCase()));
+      return null;
+    } finally {
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = label; }
+    }
+  }
+  function textsToast(r, extra){
+    if (!r) return;
+    const n = r.sent.length, bad = r.failed.length + r.skipped.length;
+    let t = n ? 'Texted ' + n + (n === 1 ? ' person.' : ' people.') : '';
+    if (bad) t += (t ? ' ' : '') + bad + (bad === 1 ? ' text' : ' texts') + ' didn\u2019t go out. Text ' + (bad === 1 ? 'that person' : 'them') + ' from your phone on the job card.';
+    if (!n && !bad) t = 'Everyone has been texted already.';
+    toast(t + (extra ? ' ' + extra : ''));
   }
   const gmailLink = (bcc, m) => GMAIL + '&bcc=' + encodeURIComponent(bcc.join(',')) + '&su=' + encodeURIComponent(m.subject) + '&body=' + encodeURIComponent(m.body);
   const mailLink = (bcc, m) => 'mailto:?bcc=' + encodeURIComponent(bcc.join(',')) + '&subject=' + encodeURIComponent(m.subject) + '&body=' + encodeURIComponent(m.body);
@@ -177,10 +223,16 @@
     else if (st === 'no') { cls = 'no'; acts = '<button class="btn small" type="button" data-act="asked"' + J + '>Undo</button>'; }
     else {
       const body = encodeURIComponent(jobMessage(j, first(name)));
-      acts = (st === 'to_ask' ? '<a class="btn small" data-act="asked"' + J + ' href="sms:+' + esc(num) + '?&body=' + body + '">Text</a>' : '') +
+      const offerFailed = !!(x.sms && x.sms.offer && x.sms.offer.failed);
+      const manual = '<a class="btn small" data-act="asked"' + J + ' href="sms:+' + esc(num) + '?&body=' + body + '">' + (offerFailed ? 'Text from your phone' : 'Text') + '</a>';
+      acts = (st === 'to_ask' ? (canText(p) ? '<button class="btn small solid" type="button" data-jact="textone"' + J + '>Send text</button>' : manual) : offerFailed ? manual : '') +
         '<button class="btn small" type="button" data-act="yes"' + J + '>Yes</button><button class="btn small" type="button" data-act="no"' + J + '>No</button>';
     }
-    const when = st === 'booked' ? (x.confirmed_at ? 'Confirmation sent ' + fmtTimeStamp(x.confirmed_at) : 'Confirmation not sent yet') : st === 'yes' || st === 'no' ? (x.replied_at ? 'Replied ' + fmtTimeStamp(x.replied_at) : '') : st === 'asked' ? (x.asked_at ? 'Asked ' + fmtTimeStamp(x.asked_at) : 'Asked') : st === 'to_ask' ? 'Not asked yet' : '';
+    const sms = x.sms || {};
+    const confirmLine = x.confirmed_at ? (sms.booked && sms.booked.failed ? 'Confirmation text didn\u2019t go through' : 'Confirmation ' + (sms.booked ? 'texted ' : 'sent ') + fmtTimeStamp(x.confirmed_at)) : 'Confirmation not sent yet';
+    const askedLine = x.via === 'text' ? (sms.offer && sms.offer.failed ? 'Text didn\u2019t go through' : 'Texted ' + fmtTimeStamp(x.asked_at)) : x.asked_at ? 'Asked ' + fmtTimeStamp(x.asked_at) : 'Asked';
+    const lateText = st === 'booked' && x.reply_at && x.booked_at && x.reply_at > x.booked_at ? 'Texted ' + fmtTimeStamp(x.reply_at) + ' · ' : '';
+    const when = st === 'booked' ? lateText + confirmLine : st === 'yes' || st === 'no' ? (x.replied_at ? 'Replied ' + (x.reply_via === 'text' ? 'by text ' : '') + fmtTimeStamp(x.replied_at) : '') : st === 'asked' ? askedLine : st === 'to_ask' ? 'Not asked yet' : '';
     return '<div class="prow ' + cls + '"><span class="who">' + esc(name) + '</span><div class="acts">' + acts + '</div>' +
       (x.reply ? '<div class="reply">“' + esc(x.reply) + '”</div>' : '') +
       '<div class="info">' + tags + (when ? '<span>' + esc(when) + '</span>' : '') + '<span class="num">' + esc(phone) + '</span></div></div>';
@@ -199,17 +251,23 @@
     else pill = '<span class="pill mid">Waiting on replies</span>';
     const title = cityName(j.city) + ' · ' + dayLabel(j.date) + (j.time ? ' · ' + timeLabel(j.time) : '');
     let meta = [];
-    if (j.status !== 'draft' && j.sent_at) meta.push('Sent ' + fmtTimeStamp(j.sent_at) + (j.sent_by === 'claude' ? ' by Claude' : j.sent_by === 'email' ? ' by email' : ''));
+    if (j.status !== 'draft' && j.sent_at) meta.push('Sent ' + fmtTimeStamp(j.sent_at) + (j.sent_by === 'claude' ? ' by Claude' : j.sent_by === 'email' ? ' by email' : j.sent_by === 'text' ? ' by text' : j.sent_by === 'text+email' ? ' by text and email' : ''));
     if (j.last_checked) meta.push('Replies checked ' + fmtTimeStamp(j.last_checked));
     meta.push(list.length + ' asked · ' + yes.length + ' yes · ' + no.length + ' no');
     const J = ' data-job="' + esc(j.id) + '"';
     const group = (label, rows) => rows.length ? '<div class="grp"><p class="label">' + label + '</p>' + rows.map(([pid, x]) => personRow(j, pid, x)).join('') + '</div>' : '';
     const past = isPastJob(j);
-    const toAsk = by('to_ask').map(([pid]) => crewById(pid)).filter(hasEmail);
-    const m = jobEmail(j), bcc = emailsOf(toAsk);
-    const askNote = !past && by('to_ask').length ? '<div class="draftnote"><span>' + (j.status === 'draft' ? 'Not sent yet.' : by('to_ask').length + ' not asked yet.') + '</span>' +
-      (bcc.length ? '<div class="acts"><a class="btn small solid" target="_blank" rel="noopener" data-jact="emailed"' + J + ' href="' + esc(gmailLink(bcc, m)) + '">Email ' + bcc.length + ' in Gmail</a><a class="btn small" data-jact="emailed"' + J + ' href="' + esc(mailLink(bcc, m)) + '">Mail app</a></div>' : '') +
-      '<span class="meta">' + (bcc.length < by('to_ask').length ? 'Anyone without an email: tap Text next to their name.' : 'Or tap Text next to each person to send from your phone.') + '</span></div>' : '';
+    const askP = by('to_ask').map(([pid]) => crewById(pid)).filter(Boolean);
+    const txt = askP.filter(canText), toAsk = askP.filter(p => !canText(p) && hasEmail(p));
+    const m = jobEmail(j), bcc = emailsOf(toAsk), nAsk = by('to_ask').length;
+    const askMeta = txt.length ? (txt.length + bcc.length < nAsk ? 'Anyone else: tap Text next to their name to send from your phone.' : 'Replies come back here by themselves.')
+      : bcc.length < nAsk ? 'Anyone without an email: tap Text next to their name.' : 'Or tap Text next to each person to send from your phone.';
+    const askNote = !past && nAsk ? '<div class="draftnote"><span>' + (j.status === 'draft' ? 'Not sent yet.' : nAsk + ' not asked yet.') + '</span>' +
+      (txt.length || bcc.length ? '<div class="acts">' +
+        (txt.length ? '<button class="btn small solid" type="button" data-jact="textask"' + J + '>Text ' + txt.length + '</button>' : '') +
+        (bcc.length ? '<a class="btn small' + (txt.length ? '' : ' solid') + '" target="_blank" rel="noopener" data-jact="emailed"' + J + ' href="' + esc(gmailLink(bcc, m)) + '">Email ' + bcc.length + ' in Gmail</a><a class="btn small" data-jact="emailed"' + J + ' href="' + esc(mailLink(bcc, m)) + '">Mail app</a>' : '') +
+      '</div>' : '') +
+      '<span class="meta">' + askMeta + '</span></div>' : '';
     const owed = pendingNotices(j);
     const tellNote = owed ? '<div class="draftnote"><span>' + (j.status === 'cancelled' ? 'Job cancelled. ' : j.status === 'filled' || jobIsFull(j) ? 'Job filled. ' : '') +
       owed + (owed === 1 ? ' person doesn’t' : ' people don’t') + ' know where they stand yet.</span>' +
@@ -269,11 +327,18 @@
     if (act === 'notify') { const j = jobs.find(x => x.id === id); if (j) openNotices(id, noticeItemsFor(j)); return; }
     if (act === 'emailed') {
       const j = jobs.find(x => x.id === id); if (!j) return;
-      const ppl = {}; Object.entries(j.people || {}).forEach(([p, x]) => { if ((x.state || 'to_ask') === 'to_ask' && hasEmail(crewById(p))) ppl[p] = { state: 'asked', asked_at: now, via: 'email' }; });
+      const ppl = {}; Object.entries(j.people || {}).forEach(([p, x]) => { const c = crewById(p); if ((x.state || 'to_ask') === 'to_ask' && hasEmail(c) && !canText(c)) ppl[p] = { state: 'asked', asked_at: now, via: 'email' }; });
       updateJob(id, { status: 'sent', sent_at: j.sent_at || now, sent_by: j.sent_by || 'email', people: ppl });
       return toast('Your email is open. Press Send there.');
     }
     if (act === 'copyask') return copy(a.dataset.ask, 'Copied.');
+    if (act === 'textask' || act === 'textone') {
+      if (a.disabled) return;
+      const j = jobs.find(x => x.id === id); if (!j) return;
+      const pids = Object.entries(j.people || {}).filter(([p, x]) => (act === 'textask' || p === pid) && (x.state || 'to_ask') === 'to_ask' && canText(crewById(p))).map(([p]) => p);
+      if (!pids.length) return;
+      return sendTexts(id, 'offer', pids, a).then(r => textsToast(r));
+    }
     if (act === 'filled') return updateJob(id, { status: 'filled', closed_at: now }).then(ok => {
       if (!ok) return;
       const j = jobs.find(x => x.id === id);
@@ -560,10 +625,14 @@
   function noticeBlock(j, it){
     const recips = blockRecips(j, it); if (!recips.length) return '';
     const f = toldField(it.kind);
-    const mailable = recips.filter(r => hasEmail(r.p)), textOnly = recips.filter(r => !hasEmail(r.p));
+    const byText = recips.filter(r => canText(r.p)), rest = recips.filter(r => !canText(r.p));
+    const mailable = rest.filter(r => hasEmail(r.p)), textOnly = rest.filter(r => !hasEmail(r.p));
+    const textsLeft = byText.filter(r => !r.x[f]), allTold = recips.every(r => r.x[f]);
+    const textPart = byText.length ? '<p class="ntmsg">' + esc(noticeSms(it.kind, j, byText.length === 1 ? first(nameOf(byText[0])) : '[first name]')) + '</p>' +
+      '<div class="acts">' + (textsLeft.length ? '<button class="btn small solid" type="button" data-ntext="' + it.kind + '"' + (it.pid ? ' data-pid="' + esc(it.pid) + '"' : '') + '>' +
+        (byText.length === 1 ? 'Text ' + esc(first(nameOf(byText[0])) || 'them') : 'Text ' + textsLeft.length + (textsLeft.length === 1 ? ' person' : ' people')) + '</button>' : allTold ? '' : '<p class="ntsent">Texted</p>') + '</div>' : '';
     const emails = emailsOf(mailable.map(r => r.p));
     const m = noticeEmail(it.kind, j, mailable.length === 1 ? first(nameOf(mailable[0])) : '');
-    const allTold = recips.every(r => r.x[f]);
     const mailTold = mailable.length && mailable.every(r => r.x[f]);
     const label = it.kind === 'booked' ? 'Confirmation for ' + (first(nameOf(recips[0])) || 'them') : it.kind === 'filled' ? 'Tell the others it’s filled' : 'Tell everyone it’s cancelled';
     const names = recips.map(r => first(nameOf(r)) || 'someone');
@@ -581,11 +650,13 @@
     return '<div class="ntitem' + (allTold ? ' sent' : '') + '">' +
       '<p class="label">' + esc(label) + '</p>' +
       '<p class="ntto">To ' + esc(who) + (emails.length > 1 ? ' <span class="meta">(each sees only their own name)</span>' : '') + '</p>' +
+      textPart + (textPart && emails.length ? '<p class="u11 meta">Can\u2019t get texts from the Hairbysusy number, so email ' + esc(listJoin(mailable.map(r => first(nameOf(r)) || 'someone'))) + ':</p>' : '') +
       (emails.length ? '<p class="ntmsg">' + esc(m.subject + '\n\n' + m.body) + '</p>' +
         '<div class="acts"><a class="btn small' + (mailTold ? '' : ' solid') + '" target="_blank" rel="noopener"' + D + ' href="' + esc(gm) + '">' +
           (mailTold ? 'Open in Gmail again' : emails.length === 1 ? 'Email in Gmail' : 'Email ' + emails.length + ' in Gmail') + '</a>' +
           '<a class="btn small"' + D + ' href="' + esc(ma) + '">Mail app</a></div>' : '') +
-      (texts ? (emails.length ? '<p class="u11 meta">No email on file for ' + esc(listJoin(textOnly.map(r => first(nameOf(r)) || 'someone'))) + '. Text instead:</p>' : '') + '<div class="acts">' + texts + '</div>' : '') +
+      (texts ? (emails.length ? '<p class="u11 meta">No email on file for ' + esc(listJoin(textOnly.map(r => first(nameOf(r)) || 'someone'))) + '. Text instead:</p>'
+        : textPart ? '<p class="u11 meta">Can\u2019t get texts from the Hairbysusy number, so text ' + esc(listJoin(textOnly.map(r => first(nameOf(r)) || 'someone'))) + ' from your phone:</p>' : '') + '<div class="acts">' + texts + '</div>' : '') +
       (allTold ? '<p class="ntsent">Sent</p>' : mailTold ? '<p class="ntsent">Email sent</p>' : '') +
     '</div>';
   }
@@ -612,11 +683,20 @@
     openSheet('noticeSheet'); return true;
   }
   $('ntList').addEventListener('click', e => {
+    const tb = e.target.closest('[data-ntext]');
+    if (tb && nt && !tb.disabled) {
+      const j = jobs.find(x => x.id === nt.id); if (!j) return;
+      const kind = tb.dataset.ntext, f = toldField(kind);
+      const it = nt.items.find(i => i.kind === kind && (kind !== 'booked' || i.pid === tb.dataset.pid)); if (!it) return;
+      const pids = blockRecips(j, it).filter(r => canText(r.p) && !r.x[f]).map(r => r.pid);
+      if (pids.length) sendTexts(nt.id, kind, pids, tb).then(r => textsToast(r));
+      return;
+    }
     const a = e.target.closest('[data-nt]'); if (!a || !nt) return;
     const j = jobs.find(x => x.id === nt.id); if (!j) return;
     const kind = a.dataset.nt, now = new Date().toISOString(), f = toldField(kind);
     const it = nt.items.find(i => i.kind === kind && (kind !== 'booked' || i.pid === a.dataset.pid)); if (!it) return;
-    const pids = a.dataset.tpid ? [a.dataset.tpid] : blockRecips(j, it).filter(r => hasEmail(r.p)).map(r => r.pid);
+    const pids = a.dataset.tpid ? [a.dataset.tpid] : blockRecips(j, it).filter(r => hasEmail(r.p) && !canText(r.p)).map(r => r.pid);
     const ppl = {}; pids.forEach(p => { ppl[p] = { [f]: now }; });
     const data = { people: ppl };
     if (kind !== 'booked' && !a.dataset.tpid) data.told = { [kind]: now };
@@ -647,17 +727,24 @@
     $('nj-goes').textContent = !nj.city ? 'Choose where the job is'
       : !n ? 'Nobody on your crew in ' + nj.city + ' yet'
       : 'Goes to ' + (n === cand.length ? (n === 1 ? 'your 1 ' : n === 2 ? 'both ' : 'all ' + n + ' ') : n + ' of ' + cand.length + ' ') + (n === 1 ? who.replace(/s$/, '').replace('people', 'person') : who) + ' in ' + nj.city + (nj.needed > 1 ? ' · need ' + nj.needed : '');
-    const withEmail = emailsOf(picked), noEmail = picked.filter(p => !hasEmail(p));
+    const tx = picked.filter(canText), others = picked.filter(p => !canText(p));
+    const withEmail = emailsOf(others), noEmail = others.filter(p => !hasEmail(p));
     const em = jobEmail(njDraft());
-    $('nj-save').textContent = withEmail.length ? 'Email ' + withEmail.length + (withEmail.length === 1 ? ' person' : ' people') + ' in Gmail' : n ? 'Save job' : 'Send';
+    $('nj-save').textContent = tx.length ? 'Text ' + tx.length + (tx.length === 1 ? ' person' : ' people') + (withEmail.length ? ', email ' + withEmail.length : '')
+      : withEmail.length ? 'Email ' + withEmail.length + (withEmail.length === 1 ? ' person' : ' people') + ' in Gmail' : n ? 'Save job' : 'Send';
     $('nj-save').href = withEmail.length ? gmailLink(withEmail, em) : '#';
     $('nj-save').setAttribute('aria-disabled', String(!n));
     $('nj-mailapp').href = withEmail.length ? mailLink(withEmail, em) : '#';
     $('nj-mailapp').hidden = !withEmail.length;
-    $('nj-noemail').textContent = noEmail.length ? noEmail.map(p => first(p.name)).join(', ') + (noEmail.length === 1 ? ' has' : ' have') + ' no email on file. Text ' + (noEmail.length === 1 ? 'them' : 'them') + ' from the job card after you send.' : '';
+    $('nj-noemail').textContent = tx.length
+      ? [withEmail.length ? withEmail.length + (withEmail.length === 1 ? ' person' : ' people') + ' can\u2019t get texts from the Hairbysusy number, so Gmail opens with an email to ' + (withEmail.length === 1 ? 'them.' : 'them.') : '',
+         noEmail.length ? noEmail.map(p => first(p.name)).join(', ') + (noEmail.length === 1 ? ' has' : ' have') + ' no email and can\u2019t get texts from the Hairbysusy number. Text ' + (noEmail.length === 1 ? 'them' : 'them') + ' from your phone on the job card.' : ''].filter(Boolean).join(' ')
+      : noEmail.length ? noEmail.map(p => first(p.name)).join(', ') + (noEmail.length === 1 ? ' has' : ' have') + ' no email on file. Text ' + (noEmail.length === 1 ? 'them' : 'them') + ' from the job card after you send.' : '';
     $('nj-people').innerHTML = cand.length ? cand.map(p => '<label class="pick"><input type="checkbox" data-pick="' + esc(p.id) + '"' + (nj.excluded.has(p.id) ? '' : ' checked') + '><span>' + esc(p.name) + (p.sample ? ' · Example' : '') + '</span><span class="meta">' + esc(p.response_time || p.role || '') + '</span></label>').join('')
       : '<div class="u12 empty">' + (nj.city ? 'Nobody approved in ' + esc(nj.city) + ' for this role yet.' : 'Choose a location.') + '</div>';
     const d = njDraft();
+    $('nj-msgLabel').textContent = tx.length ? 'The text they\u2019ll get' : 'The email they\u2019ll get';
+    if (tx.length) { $('nj-msg').innerHTML = esc(offerText(d, '[first name]')).replace('on Date not set', 'on [date]'); return; }
     const pm = jobEmail(d.date ? d : Object.assign({}, d, { date: '' }));
     $('nj-msg').innerHTML = '<b>' + esc(pm.subject).replace('Date not set', '[date]') + '</b><br><br>' + esc(pm.body).replace('on Date not set', 'on [date]').replace(/\n/g, '<br>');
   }
@@ -687,16 +774,17 @@
     if (!d.time) return fail('Add the call time so nobody has to ask.');
     const picked = njCandidates().filter(p => !nj.excluded.has(p.id));
     if (!picked.length) return fail('Pick at least one person to ask.');
-    const emailed = picked.filter(hasEmail);
+    const tx = picked.filter(canText), emailed = picked.filter(p => !canText(p) && hasEmail(p));
     if (!emailed.length) e.preventDefault();
     const now = new Date().toISOString();
     const map = {};
     picked.forEach(p => { const sent = emailed.includes(p); map[p.id] = Object.assign({ name: p.name, phone: p.phone, state: sent ? 'asked' : 'to_ask' }, sent ? { asked_at: now, via: 'email' } : {}); });
     const id = 'j' + d.date.replace(/-/g, '') + '-' + cityKey(d.city).replace(/[^a-z]+/g, '').slice(0, 10) + '-' + Math.random().toString(36).slice(2, 7);
-    const job = Object.assign(d, { status: emailed.length ? 'sent' : 'draft', people: map, created_at: now, created_by: 'page' }, emailed.length ? { sent_at: now, sent_by: 'email' } : {});
-    jobsCol.doc(id).set(job).then(() => {
+    const job = Object.assign(d, { status: emailed.length ? 'sent' : 'draft', people: map, created_at: now, created_by: 'page' }, emailed.length ? { sent_at: now, sent_by: tx.length ? 'text+email' : 'email' } : {});
+    jobsCol.doc(id).set(job).then(async () => {
       closeSheets(); setView('jobs'); $('nj-details').value = ''; $('nj-time').value = ''; nj.excluded.clear(); nj.needed = 1;
-      toast(emailed.length ? 'Your email is open. Press Send there.' : 'Job saved. Text each person from the job card.');
+      if (!tx.length) return toast(emailed.length ? 'Your email is open. Press Send there.' : 'Job saved. Text each person from the job card.');
+      textsToast(await sendTexts(id, 'offer', tx.map(p => p.id)), emailed.length ? 'Your email is open. Press Send there.' : '');
     }).catch(writeFail);
   }
   $('nj-save').addEventListener('click', njSend);
@@ -711,7 +799,10 @@
       ['Experience', [p.experience, p.licensed].filter(Boolean).join(' · ')],
       ['Confirms', p.response_time],
       ['Rate', [p.rate, p.rate_open ? 'open to discuss' : ''].filter(Boolean).join(' · ')],
-      ['Mobile', p.phone + (p.old_phone ? ' (was ' + p.old_phone + ')' : '')], ['Email', p.email]
+      ['Mobile', p.phone + (p.old_phone ? ' (was ' + p.old_phone + ')' : '')], ['Email', p.email],
+      ['Job texts', p.sample ? '' : p.sms_opt_out === true ? 'Off: replied STOP' + (p.sms_opt_out_at ? ' on ' + fmtDate(p.sms_opt_out_at) : '')
+        : p.sms_consent === true ? (usNum(p.phone) ? 'Agreed to job texts' : 'Agreed to job texts, but the number isn\u2019t a US number') : 'Didn\u2019t agree to job texts on the sign-up form'],
+      ['Last text', p.last_text ? '\u201c' + p.last_text + '\u201d · ' + fmtTimeStamp(p.last_text_at) : '']
     ].filter(r => r[1]);
     let html = '<dl class="facts">' + rows.map(r => '<dt>' + r[0] + '</dt><dd>' + esc(r[1]) + '</dd>').join('');
     if (ig) html += '<dt>Instagram</dt><dd><a href="' + esc(ig) + '" target="_blank" rel="noopener">' + esc(p.instagram) + '</a></dd>';
@@ -830,7 +921,7 @@
           acts = '<div class="u13 pacts">' + list2.join('') + '</div>';
         }
       }
-      const untold = p.status === 'approved' && !p.welcomed_at && !p.sample && !p.wix_skip ? 'Not told yet' : '';
+      const untold = [p.status === 'approved' && !p.welcomed_at && !p.sample && !p.wix_skip ? 'Not told yet' : '', p.sms_opt_out === true ? 'Texts off' : ''].filter(Boolean).join(' · ');
       return '<div class="erow"><button type="button" data-open="' + id + '" aria-expanded="' + open + '"><b>' + esc(p.name) + (p.sample ? ' · Example' : '') + '</b><span class="pill ' + cls + '">' + esc(txt) + '</span><span class="meta">' + esc([untold, locLabel(p), p.role, workedTxt].filter(Boolean).join(' · ')) + '</span></button>' +
         (open ? '<div class="edetail">' + flagHTML(p) + factsHTML(p) + historyHTML(h) +
           '<div class="hist"><p class="label">Private notes</p><textarea class="tnotes" data-notes="' + id + '" maxlength="2000" placeholder="How they worked, who they worked with, anything to remember">' + esc(p.team_notes || '') + '</textarea></div>' +
