@@ -42,7 +42,7 @@ Set these in Netlify under Project configuration > Environment variables, with t
 | `GOOGLE_CLIENT_ID` | OAuth client ID (Google Cloud > Credentials, type Web application) | no |
 | `GOOGLE_CLIENT_SECRET` | that client's secret | yes |
 | `ALLOWED_EMAILS` | the Google accounts that may sign in, separated by commas | no |
-| `SENT_API_KEY` | Sent organization API key: job texts to the crew and the new-application alert | yes |
+| `SENT_API_KEY` | API key of the Hairbysusy sender profile in Sent: job texts to the crew and the new-application alert | yes |
 | `SENT_WEBHOOK_SECRET` | the signing secret of the Sent webhook (starts with `whsec_`), so only Sent can deliver replies | yes |
 | `ALERT_TO` | US numbers in +1 format, separated by commas, that get a text for each new application | no, but keep personal numbers out of this repository |
 
@@ -65,7 +65,7 @@ Texts go out from the number of the "Hairbysusy" sender profile in Sent (a US 10
 - **Who gets texts:** approved crew who ticked the texting box on the sign-up form, with a US number, who haven't replied STOP. Everyone else is emailed or texted from the team's own phone, as before. The crew record shows each person's texting status.
 - **Sending:** **Job available** texts everyone it can and opens Gmail for the rest; each job card has **Text** for anyone not asked yet; **Let people know** texts the booked confirmation, filled and cancelled notices. The server texts each person once per message (Sent idempotency keys), even if a request is repeated, and saves who was texted on the job.
 - **Replies:** Sent delivers texts back to `/api/sent/webhook`, signed (Standard Webhooks, HMAC-SHA256, 5 minutes). A text is matched to the crew member by number and to the job they were most recently asked about. YES or NO sets their answer; anything else is saved as their reply for the team to read. A booked person's answer never changes by text. STOP and START switch texts off and on for that person. Texts not about a job are kept on the crew record; numbers not on the crew are logged by their last 4 digits only. A text that couldn't be delivered is marked on the job.
-- **On or off:** texts go out only while `TEXTS_ON` in `netlify/lib/team/texts.mjs` is `true` (on since Dec 24, 2026) and `SENT_API_KEY` is set. `SENT_API_KEY` must be an organization key: the server sends as the Hairbysusy profile with the `x-profile-id` header, which Sent refuses from a profile's own key. A webhook on the Hairbysusy profile in the Sent dashboard sends `message` and `contact` events to `https://team.hairbysusy.com/api/sent/webhook`, and its signing secret goes in `SENT_WEBHOOK_SECRET`. Netlify picks up changed environment variables only on the next deploy.
+- **On or off:** texts go out only while `TEXTS_ON` in `netlify/lib/team/texts.mjs` is `true` (on since Dec 24, 2026) and `SENT_API_KEY` is set. `SENT_API_KEY` is the Hairbysusy profile's own key (made in the Sent dashboard with the profile selected, Developer role), so it can only act for that profile: Sent sends from its number with its templates. An organization key would send as the organization, which has no number. A webhook on the Hairbysusy profile in the Sent dashboard sends `message` and `contact` events to `https://team.hairbysusy.com/api/sent/webhook`, and its signing secret goes in `SENT_WEBHOOK_SECRET`. Netlify picks up changed environment variables only on the next deploy.
 
 ## HBS client pages: how the booking fee works
 

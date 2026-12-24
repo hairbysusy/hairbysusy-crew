@@ -10,13 +10,14 @@
 // netlify/functions/sent-webhook.mjs.
 //
 // Netlify environment variables (secrets: paste them in Netlify yourself):
-//   SENT_API_KEY         the organization API key from the Sent dashboard. Secret.
+//   SENT_API_KEY         the Hairbysusy profile's own API key, made in the Sent dashboard with that
+//                        profile selected, so it can only act for that profile. Secret.
 //   SENT_WEBHOOK_SECRET  the signing secret Sent shows for the webhook (starts with whsec_). Secret.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { env } from './config.mjs';
 
-// Ids, not secrets.
+// Ids, not secrets. SENT_PROFILE_ID is the profile SENT_API_KEY belongs to (the key picks it).
 export const SENT_PROFILE_ID = '155226a2-60e3-43ff-a9e8-1ebe6ce0c1e6';
 export const TEMPLATES = {
   offer: '182d6ffe-146e-45ba-bbd6-aa2a9ee0d143', // HBS job offer
@@ -102,7 +103,8 @@ export const noticeParams = (job, person) => ({ name: firstName(person.name), ci
 
 /* ---------------- sending ---------------- */
 
-// Sends one template text to one number as the Hairbysusy profile. Never throws: answers
+// Sends one template text to one number as the Hairbysusy profile (the profile's own key sends
+// from its number, with its templates). Never throws: answers
 // { ok: true, id } or { ok: false, why }. The idempotency key keeps a retried request from
 // texting the same person twice.
 export async function sendText({ to, template, parameters, key }) {
@@ -114,7 +116,6 @@ export async function sendText({ to, template, parameters, key }) {
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
-        'x-profile-id': SENT_PROFILE_ID,
         'Content-Type': 'application/json',
         'Idempotency-Key': key,
       },
