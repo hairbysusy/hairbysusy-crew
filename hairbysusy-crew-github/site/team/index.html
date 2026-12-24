@@ -132,7 +132,10 @@
       </div>
       <p class="u8 label">How many people?</p>
       <div class="stepper"><button type="button" id="nj-minus" aria-label="Fewer">−</button><output id="nj-needed">1</output><button type="button" id="nj-plus" aria-label="More">+</button></div>
-      <p class="u8 label" id="nj-peopleLabel">Ask these people</p>
+      <div class="u8 pickhead">
+        <p class="label" id="nj-peopleLabel">Ask these people</p>
+        <span class="pickall" id="nj-pickall" hidden><button type="button" class="linkbtn" id="nj-all">Select all</button><button type="button" class="linkbtn" id="nj-none">Clear all</button></span>
+      </div>
       <div class="picklist" id="nj-people"></div>
     </div>
     <p class="meta" id="nj-noemail"></p>
@@ -225,6 +228,7 @@
       <p class="label" id="welCallLabel">Or call them</p>
       <p class="callscript" id="welScript"></p>
       <div class="acts">
+        <button class="btn small" type="button" id="welSentText" hidden>Text</button>
         <a class="btn small" id="welCall" href="#">Call</a>
         <a class="btn small" id="welText" href="#">Text</a>
         <button class="btn small" type="button" id="welCalled" hidden>They know: mark as told</button>

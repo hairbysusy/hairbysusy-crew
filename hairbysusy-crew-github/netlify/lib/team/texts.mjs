@@ -25,6 +25,7 @@ export const TEMPLATES = {
   filled: '07de8d2d-1674-4d64-a8e2-a3c865eb1064', // HBS job filled
   cancelled: '8d616b16-c2db-461b-b48a-042b756c129e', // HBS job cancelled
   application: '5fda2b27-2c9b-427f-b6e5-5c8b0af0b716', // HBS new application (to Susy and Victor)
+  welcome: 'f0be3600-f0a5-493b-9bd7-59c59410216e', // HBS approved: the welcome, which is also the opt-in confirmation
 };
 
 // On since Dec 24, 2026: the carriers approved the registration and Sent gave the profile its number.
@@ -100,6 +101,7 @@ export function offerParams(job, person) {
   return { name: firstName(person.name), city: cityName(job.city), when: whenOf(job), details: details || 'Details on the call.' };
 }
 export const noticeParams = (job, person) => ({ name: firstName(person.name), city: cityName(job.city), when: whenOf(job) });
+export const welcomeParams = (person) => ({ name: firstName(person.name) });
 
 /* ---------------- sending ---------------- */
 

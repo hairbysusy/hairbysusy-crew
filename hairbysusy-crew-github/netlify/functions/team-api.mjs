@@ -27,7 +27,7 @@ import { getVoice } from '../lib/book/voice.mjs';
 import { clientLink, stylistLink, linksReady } from '../lib/book/links.mjs';
 import { teamChange, FlowError, JOB_ID_RE, PID_RE } from '../lib/book/flow.mjs';
 import {
-  TEMPLATES, MAX_PER_REQUEST, textsReady, whyNotTextable, usNumber, offerParams, noticeParams, sendAll, hasDate,
+  TEMPLATES, MAX_PER_REQUEST, textsReady, whyNotTextable, usNumber, offerParams, noticeParams, welcomeParams, sendAll, sendText, hasDate,
 } from '../lib/team/texts.mjs';
 
 const SESSION_COOKIE = '__Host-hbs_s';
@@ -370,6 +370,40 @@ async function sendJobTexts(body, user, context) {
   return { sent: sent.map((s) => s.pid), failed, skipped };
 }
 
+/* ---------------- the welcome text (Sent) ---------------- */
+
+// Tells an approved person they're on the team, from the Hairbysusy number. It is also the
+// confirmation carriers expect as the first text after someone signs up for job texts.
+// Each person gets it once: the record keeps it, and the idempotency key stops a repeat.
+async function sendWelcomeText(body, user, context) {
+  const pid = body && body.pid;
+  if (typeof pid !== 'string' || !ID_RE.test(pid)) throw new Invalid('bad id');
+  if (!textsReady()) { const e = new Error('texts_off'); e.code = 'texts_off'; throw e; }
+  const rec = await getRecord('crew', pid);
+  if (!rec) { const e = new Error('not_found'); e.code = 'not_found'; throw e; }
+  const p = rec.doc;
+  const why = whyNotTextable(p);
+  if (why) return { sent: false, why };
+  if (p.sms && p.sms.welcome && !p.sms.welcome.failed) return { sent: false, why: 'already_texted' };
+  const r = await sendText({
+    to: usNumber(p.phone),
+    template: TEMPLATES.welcome,
+    parameters: welcomeParams(p),
+    key: 'hbs-welcome-' + pid + (p.sms && p.sms.welcome ? '-' + p.sms.welcome.at : ''), // a new key only to retry one that failed
+  });
+  if (r.ok) {
+    const now = new Date().toISOString();
+    await writeRecord('crew', pid, (cur) => {
+      if (!cur) return null;
+      const next = { ...cur, sms: { ...(cur.sms || {}), welcome: { id: r.id, at: now } } };
+      if (!cur.welcomed_at || cur.welcomed_via === 'text') Object.assign(next, { welcomed_at: now, welcomed_via: 'text' });
+      return checkSize(next);
+    }, user.email);
+  }
+  later(context, logActivity(user.email, 'texted welcome', 'crew/' + pid, r.ok ? 'sent' : 'not sent: ' + r.why));
+  return r.ok ? { sent: true } : { sent: false, why: r.why };
+}
+
 /* ---------------- router ---------------- */
 
 function failure(e) {
@@ -410,6 +444,7 @@ export default async (req, context) => {
     if (route === 'wix' && method === 'POST') return json(200, { ok: true, result: await contactsOp(await readJson(req)) });
     if (route === 'client' && method === 'POST') return json(200, { ok: true, job: await clientChange(await readJson(req), user, context) });
     if (route === 'text' && method === 'POST') return json(200, { ok: true, ...(await sendJobTexts(await readJson(req), user, context)) });
+    if (route === 'welcome' && method === 'POST') return json(200, { ok: true, ...(await sendWelcomeText(await readJson(req), user, context)) });
     if (route === 'voice' && method === 'GET') {
       const id = url.searchParams.get('id');
       const note = await clientVoice(id);

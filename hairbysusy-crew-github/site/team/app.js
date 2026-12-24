@@ -720,6 +720,9 @@
     const cand = njCandidates();
     const picked = cand.filter(p => !nj.excluded.has(p.id));
     $('nj-peopleLabel').textContent = 'Ask these people · ' + picked.length + ' of ' + cand.length;
+    $('nj-pickall').hidden = cand.length < 2;
+    $('nj-all').disabled = picked.length === cand.length;
+    $('nj-none').disabled = !picked.length;
     const dayOff = n => { const t = new Date(); t.setDate(t.getDate() + n); return t.toLocaleDateString('en-CA'); };
     document.querySelectorAll('#nj-day [data-day]').forEach(b => b.setAttribute('aria-pressed', $('nj-date').value === dayOff(+b.dataset.day) ? 'true' : 'false'));
     const who = nj.role === 'assist' ? 'assistants' : nj.role === 'full' ? 'full-job stylists' : 'people';
@@ -755,6 +758,8 @@
   $('nj-moreBtn').addEventListener('click', () => { const open = $('nj-more').hidden; $('nj-more').hidden = !open; $('nj-moreBtn').setAttribute('aria-expanded', String(open)); });
   $('nj-role').addEventListener('click', e => { const b = e.target.closest('[data-role]'); if (!b) return; nj.role = b.dataset.role; renderNJ(); });
   $('nj-people').addEventListener('change', e => { const c = e.target.closest('[data-pick]'); if (!c) return; c.checked ? nj.excluded.delete(c.dataset.pick) : nj.excluded.add(c.dataset.pick); renderNJ(); });
+  $('nj-all').addEventListener('click', () => { nj.excluded.clear(); renderNJ(); });
+  $('nj-none').addEventListener('click', () => { njCandidates().forEach(p => nj.excluded.add(p.id)); renderNJ(); });
   $('nj-minus').addEventListener('click', () => { nj.needed = Math.max(1, nj.needed - 1); renderNJ(); });
   $('nj-plus').addEventListener('click', () => { nj.needed = Math.min(20, nj.needed + 1); renderNJ(); });
   ['nj-date','nj-time','nj-details'].forEach(id => $(id).addEventListener('input', () => { $('nj-result').textContent = ''; $('nj-result').className = 'result'; renderNJ(); }));
@@ -907,7 +912,7 @@
           const list2 = [];
           if (p.status === 'new') list2.push(B('solid', 'data-status-set="approved"', 'Approve'), B('', 'data-status-set="passed"', 'Decline'));
           if (p.status === 'approved') {
-            list2.push(B(p.welcomed_at ? '' : 'solid', 'data-welcome="' + id + '"', p.welcomed_at ? esc(toldLine(p)) : 'Tell them they\u2019re approved'));
+            list2.push(B(p.welcomed_at && !welcomeFailed(p) ? '' : 'solid', 'data-welcome="' + id + '"', p.welcomed_at && !welcomeFailed(p) ? esc(toldLine(p)) : 'Tell them they\u2019re approved'));
             list2.push(B('', 'data-rm-start', 'Remove from team'));
           }
           if (p.status === 'passed') {
@@ -921,7 +926,7 @@
           acts = '<div class="u13 pacts">' + list2.join('') + '</div>';
         }
       }
-      const untold = [p.status === 'approved' && !p.welcomed_at && !p.sample && !p.wix_skip ? 'Not told yet' : '', p.sms_opt_out === true ? 'Texts off' : ''].filter(Boolean).join(' · ');
+      const untold = [p.status === 'approved' && (!p.welcomed_at || welcomeFailed(p)) && !p.sample && !p.wix_skip ? 'Not told yet' : '', p.sms_opt_out === true ? 'Texts off' : ''].filter(Boolean).join(' · ');
       return '<div class="erow"><button type="button" data-open="' + id + '" aria-expanded="' + open + '"><b>' + esc(p.name) + (p.sample ? ' · Example' : '') + '</b><span class="pill ' + cls + '">' + esc(txt) + '</span><span class="meta">' + esc([untold, locLabel(p), p.role, workedTxt].filter(Boolean).join(' · ')) + '</span></button>' +
         (open ? '<div class="edetail">' + flagHTML(p) + factsHTML(p) + historyHTML(h) +
           '<div class="hist"><p class="label">Private notes</p><textarea class="tnotes" data-notes="' + id + '" maxlength="2000" placeholder="How they worked, who they worked with, anything to remember">' + esc(p.team_notes || '') + '</textarea></div>' +
@@ -980,8 +985,10 @@
     const p = crewById(id); if (!p) return;
     welId = id;
     const mail = hasEmail(p), num = e164(p.phone || '', p.city);
+    const viaSent = canText(p) && !(p.sms && p.sms.welcome && !p.sms.welcome.failed);
     $('welTitle').textContent = p.status === 'approved' ? first(p.name) + ' is approved' : 'Tell them they’re approved';
-    $('welSub').textContent = mail ? 'Send the email so the rules are in writing. You can call as well.' : 'There’s no email on file, so call or text them.';
+    $('welSub').textContent = mail ? 'Send the email so the rules are in writing. You can ' + (viaSent ? 'text or call' : 'call') + ' as well.'
+      : viaSent ? 'There’s no email on file, so text them from the Hairbysusy number or call.' : 'There’s no email on file, so call or text them.';
     $('welEmailPart').hidden = !mail;
     ['welCopy', 'welMailApp', 'welSend'].forEach(k => { $(k).hidden = !mail; });
     if (mail) {
@@ -994,9 +1001,13 @@
     $('welScript').textContent = '“You’re approved for the Hairbysusy On-Call Team. Jobs come by email or text with the date and time; reply YES if you’re available and Susy calls you with the brief. Replying YES is a commitment: backing out within 24 hours of a confirmed job, or not showing up, means you’re removed from the team.”';
     $('welCallPart').hidden = num.length < 8;
     $('welCall').href = 'tel:+' + num; $('welCall').textContent = 'Call ' + (first(p.name) || 'them');
-    $('welCall').className = 'btn small' + (mail ? '' : ' solid');
+    $('welCall').className = 'btn small' + (mail || viaSent ? '' : ' solid');
+    $('welSentText').hidden = !viaSent; $('welSentText').disabled = false;
+    $('welSentText').className = 'btn small' + (mail ? '' : ' solid');
+    $('welSentText').textContent = 'Text ' + (first(p.name) || 'them');
+    $('welText').hidden = viaSent;
     $('welText').href = 'sms:+' + num + '?&body=' + encodeURIComponent(welcomeSMS(p));
-    $('welText').textContent = 'Text ' + (first(p.name) || 'them');
+    $('welText').textContent = viaSent ? 'Text from your phone' : 'Text ' + (first(p.name) || 'them');
     $('welCalled').hidden = true;
     $('welResult').textContent = ''; $('welResult').className = 'result';
     openSheet('welcomeSheet');
@@ -1009,11 +1020,33 @@
   $('welSend').addEventListener('click', () => { markWelcomed('email'); $('welResult').className = 'result ok'; $('welResult').textContent = 'If your email app didn’t open, tap Copy message and send it to ' + $('welTo').value + '.'; });
   $('welCopy').addEventListener('click', () => { copy('Subject: ' + $('welSubject').value + '\n\n' + $('welBody').value, 'Message copied'); markWelcomed('email'); });
   $('welText').addEventListener('click', () => { markWelcomed('text'); $('welResult').className = 'result ok'; $('welResult').textContent = 'Your messages app is open with the text written. Press Send there.'; });
+  // From the Hairbysusy number: the server sends it and marks them as told.
+  const WELCOME_WHY = {
+    already_texted: 'They already got the welcome text.', no_consent: 'They didn’t agree to texts on the sign-up form.',
+    replied_stop: 'They replied STOP, so texts to them are off.', no_us_number: 'Their number isn’t a US number.', not_approved: 'Approve them first.',
+  };
+  $('welSentText').addEventListener('click', async () => {
+    const id = welId, p = crewById(id), b = $('welSentText'), r = $('welResult');
+    if (!id || !p || b.disabled) return;
+    b.disabled = true; r.className = 'result'; r.textContent = 'Sending…';
+    try {
+      const out = await team.welcome(id);
+      if (out && out.sent) {
+        b.textContent = 'Texted'; r.className = 'result ok'; r.textContent = 'Texted ' + first(p.name) + ' from the Hairbysusy number.';
+        return;
+      }
+      r.className = 'result bad'; r.textContent = (WELCOME_WHY[out && out.why] || 'The text didn’t go out.') + (out && out.why === 'already_texted' ? '' : ' You can text from your phone instead.');
+    } catch(e){
+      r.className = 'result bad'; r.textContent = (e && e.code === 'texts_off' ? 'Texts from the Hairbysusy number are off right now.' : 'The text didn’t go out.') + ' You can text from your phone instead.';
+    }
+    b.disabled = false; $('welText').hidden = false;
+  });
   // A call only counts once they've picked up, so it waits for a tap.
   $('welCall').addEventListener('click', () => { $('welCalled').hidden = false; $('welResult').className = 'result'; $('welResult').textContent = 'If they don’t pick up, send the email or a text so it’s in writing.'; });
   $('welCalled').addEventListener('click', () => { markWelcomed('call'); $('welCalled').hidden = true; $('welResult').className = 'result ok'; $('welResult').textContent = 'Marked as told.'; });
-  const notTold = () => people.filter(p => p.status === 'approved' && !p.welcomed_at && !p.sample && !p.wix_skip);
-  const toldLine = p => p.welcomed_at ? 'Told ' + fmtDate(p.welcomed_at) + (p.welcomed_via === 'call' ? ' by phone' : p.welcomed_via === 'text' ? ' by text' : ' by email') : '';
+  const welcomeFailed = p => p.welcomed_via === 'text' && !!(p.sms && p.sms.welcome && p.sms.welcome.failed);
+  const notTold = () => people.filter(p => p.status === 'approved' && (!p.welcomed_at || welcomeFailed(p)) && !p.sample && !p.wix_skip);
+  const toldLine = p => !p.welcomed_at ? '' : welcomeFailed(p) ? 'The welcome text didn’t go through' : 'Told ' + fmtDate(p.welcomed_at) + (p.welcomed_via === 'call' ? ' by phone' : p.welcomed_via === 'text' ? ' by text' : ' by email');
 
   /* ---------- writes ---------- */
   function writeFail(e){ const c = e && e.code; toast(c === 'signed_out' ? 'You’re signed out, so that didn’t save. Sign in again.' : c === 'offline' ? 'No connection, so that didn’t save. Try again when you’re back online.' : c === 'busy' ? 'Someone else was saving the same thing. Try again.' : c === 'invalid' ? 'That couldn’t be saved: it’s too long or has something the list can’t keep.' : 'That didn’t save. Check your connection and try again.'); }

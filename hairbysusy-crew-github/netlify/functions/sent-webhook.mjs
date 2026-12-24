@@ -143,6 +143,17 @@ async function onFailed(p) {
       return 'saved';
     }
   }
+  for (const c of await listRecords('crew')) {
+    const w = c.doc.sms && c.doc.sms.welcome;
+    if (!w || w.id !== id) continue;
+    await save('crew', c.id, (cur) => {
+      const w2 = cur && cur.sms && cur.sms.welcome;
+      if (!w2 || w2.id !== id || w2.failed) return cur || null;
+      return { ...cur, sms: { ...cur.sms, welcome: { ...w2, failed: why, failed_at: new Date().toISOString() } } };
+    });
+    await log('text not delivered (welcome)', 'crew/' + c.id, why);
+    return 'saved';
+  }
   return 'unknown';
 }
 

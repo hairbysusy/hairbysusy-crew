@@ -230,6 +230,11 @@
         try { return await call('text', body); }
         finally { refresh(); }
       },
+      // The welcome text to someone just approved. Answers { sent: true } or { sent: false, why }.
+      welcome: async function (pid) {
+        try { return await call('welcome', { pid: pid }); }
+        finally { refresh(); }
+      },
       // A change to a client job: saved on the server first, then shown.
       client: async function (body) {
         var r = await call('client', body);

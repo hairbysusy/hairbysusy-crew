@@ -275,6 +275,10 @@ details.past[open] summary::before{content:"▾ ";}
 .gatebtn{justify-content:center;height:50px;font-size:16px;margin-top:6px}
 .who{color:var(--muted);font-size:13px;margin:28px 0 0}
 .linkbtn{background:none;border:0;padding:0;color:var(--lavender);text-decoration:underline;cursor:pointer;font-size:13px}
+.linkbtn[disabled]{opacity:.4;cursor:default;text-decoration:none}
+.pickhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 10px}
+.pickhead .label{margin:0}
+.pickall{display:flex;gap:16px}
 body{padding-bottom:env(safe-area-inset-bottom)}
 
 /* A client's voice note: the button on the job, and the player bar at the bottom of the screen */
