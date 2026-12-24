@@ -93,6 +93,12 @@
     if (kind === 'filled') return lead + 'the job in ' + where + ' on ' + when + " has been filled, so you don't need to hold that time. Thank you for replying. Reply STOP to opt out.";
     return lead + 'the job in ' + where + ' on ' + when + " has been cancelled, so you don't need to hold that time. This doesn't count against you. Reply STOP to opt out.";
   }
+  const plainTxt = (v, max) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().slice(0, max);
+  function detailsSms(j, name){
+    const address = plainTxt(j.address, 120).replace(/[\s.,;:]+$/, '');
+    let brief = plainTxt(j.brief, 160); if (brief && !/[.!?]$/.test(brief)) brief += '.';
+    return 'HairBySusy: Hi ' + (name || 'there') + ', your job details for ' + tplWhen(j) + ': ' + address + '. ' + (brief || 'Susy will call you with the brief.') + ' Send any questions to this number, not to the client. Reply STOP to opt out.';
+  }
   // Sends through the server, 20 people per request. kind: offer, booked, filled, cancelled.
   async function sendTexts(id, kind, pids, btn){
     if (!team || !team.text || !pids.length) return null;
@@ -134,7 +140,8 @@
     if (kind === 'booked') return {
       subject: 'You’re booked: ' + where + ', ' + when,
       body: 'Hi ' + (name || 'there') + ',\n\nYou’re booked for Susy’s job in ' + where + ' on ' + when + '.' + (det ? '\n\n' + det : '') +
-        '\n\nThis is a confirmed job. If you back out within 24 hours of it or don’t show up, you’ll be permanently removed from the Hairbysusy On-Call Team.\n\nReply to this email if you have any questions before the job.\n\nHairbysusy'
+        (j.address ? '\n\nAddress: ' + String(j.address).trim() : '') + (j.brief ? '\n\n' + String(j.brief).trim() : '') +
+        '\n\nThis is a confirmed job. If you back out within 24 hours of it or don’t show up, you’ll be permanently removed from the Hairbysusy On-Call Team.\n\nReply to this email if you have any questions before the job. Don’t contact the client directly.\n\nHairbysusy'
     };
     if (kind === 'filled') return {
       subject: 'Job filled: ' + where + ', ' + when,
@@ -147,7 +154,8 @@
   }
   function noticeText(kind, j, name){
     const lead = 'Hi ' + (name || 'there') + ', this is the Hairbysusy team. ', where = cityName(j.city), when = jobWhen(j);
-    if (kind === 'booked') return lead + 'You’re booked for Susy’s job in ' + where + ' on ' + when + '. This is a confirmed job. If you back out within 24 hours of it or don’t show up, you’ll be permanently removed from the team.';
+    if (kind === 'booked') return lead + 'You’re booked for Susy’s job in ' + where + ' on ' + when + '. This is a confirmed job. If you back out within 24 hours of it or don’t show up, you’ll be permanently removed from the team.' +
+      (j.address ? ' Address: ' + String(j.address).trim().replace(/[\s.,;:]+$/, '') + '.' : '') + (j.brief ? ' ' + String(j.brief).trim() : '');
     if (kind === 'filled') return lead + 'The job in ' + where + ' on ' + when + ' has been filled, so you don’t need to hold that time. Thank you.';
     return lead + 'The job in ' + where + ' on ' + when + ' has been cancelled, so you don’t need to hold that time. This doesn’t count against you.';
   }
@@ -160,15 +168,20 @@
   const dateGone = j => !!(j.date && j.date < todayISO());
   function noticeItemsFor(j){
     if (j.status === 'cancelled') return [{ kind: 'cancelled' }];
-    const items = Object.entries(j.people || {}).filter(([, x]) => x.state === 'booked' && !x.confirmed_at).map(([pid]) => ({ kind: 'booked', pid }));
+    const items = [];
+    Object.entries(j.people || {}).filter(([, x]) => x.state === 'booked').forEach(([pid, x]) => {
+      if (!x.confirmed_at) items.push({ kind: 'booked', pid });
+      if (owesDetails(pid, x)) items.push({ kind: 'details', pid });
+    });
     if (j.status === 'filled' || jobIsFull(j)) items.push({ kind: 'filled' });
     return items;
   }
+  const owesDetails = (pid, x) => x.state === 'booked' && !x.details_sent_at && canText(crewById(pid));
   // How many people on this job haven't been told where they stand yet.
   function pendingNotices(j){
     if (j.sample || j.status === 'draft' || dateGone(j)) return 0;
     if (j.status === 'cancelled') return noticeRecipients(j, 'cancelled').filter(r => !r.x.cancelled_told_at).length;
-    let n = Object.values(j.people || {}).filter(x => x.state === 'booked' && !x.confirmed_at).length;
+    let n = Object.entries(j.people || {}).filter(([pid, x]) => x.state === 'booked' && (!x.confirmed_at || owesDetails(pid, x))).length;
     if (j.status === 'filled' || jobIsFull(j)) n += noticeRecipients(j, 'filled').filter(r => !r.x.filled_told_at).length;
     return n;
   }
@@ -232,7 +245,11 @@
     const confirmLine = x.confirmed_at ? (sms.booked && sms.booked.failed ? 'Confirmation text didn\u2019t go through' : 'Confirmation ' + (sms.booked ? 'texted ' : 'sent ') + fmtTimeStamp(x.confirmed_at)) : 'Confirmation not sent yet';
     const askedLine = x.via === 'text' ? (sms.offer && sms.offer.failed ? 'Text didn\u2019t go through' : 'Texted ' + fmtTimeStamp(x.asked_at)) : x.asked_at ? 'Asked ' + fmtTimeStamp(x.asked_at) : 'Asked';
     const lateText = st === 'booked' && x.reply_at && x.booked_at && x.reply_at > x.booked_at ? 'Texted ' + fmtTimeStamp(x.reply_at) + ' · ' : '';
-    const when = st === 'booked' ? lateText + confirmLine : st === 'yes' || st === 'no' ? (x.replied_at ? 'Replied ' + (x.reply_via === 'text' ? 'by text ' : '') + fmtTimeStamp(x.replied_at) : '') : st === 'asked' ? askedLine : st === 'to_ask' ? 'Not asked yet' : '';
+    const detailsLine = x.details_sent_at ? (sms.details && sms.details.failed ? 'Details text didn\u2019t go through' : 'Details texted ' + fmtTimeStamp(x.details_sent_at)) : '';
+    const reminderLine = x.reminder_no_at ? 'Replied NO to the reminder. Call them' : x.reconfirmed_at ? 'Confirmed they\u2019re still on' :
+      x.reminded_at ? (sms.reminder && sms.reminder.failed ? 'Reminder didn\u2019t go through' : 'Reminder texted ' + fmtTimeStamp(x.reminded_at) + ', no reply yet') : '';
+    if (st === 'booked' && x.reminder_no_at) cls += ' alert';
+    const when = st === 'booked' ? lateText + [confirmLine, detailsLine, reminderLine].filter(Boolean).join(' · ') : st === 'yes' || st === 'no' ? (x.replied_at ? 'Replied ' + (x.reply_via === 'text' ? 'by text ' : '') + fmtTimeStamp(x.replied_at) : '') : st === 'asked' ? askedLine : st === 'to_ask' ? 'Not asked yet' : '';
     return '<div class="prow ' + cls + '"><span class="who">' + esc(name) + '</span><div class="acts">' + acts + '</div>' +
       (x.reply ? '<div class="reply">“' + esc(x.reply) + '”</div>' : '') +
       '<div class="info">' + tags + (when ? '<span>' + esc(when) + '</span>' : '') + '<span class="num">' + esc(phone) + '</span></div></div>';
@@ -242,6 +259,7 @@
     const list = Object.entries(j.people || {});
     const by = s => list.filter(([, x]) => (x.state || 'to_ask') === s);
     const booked = by('booked'), yes = by('yes'), no = by('no'), waiting = list.filter(([, x]) => ['asked','to_ask'].includes(x.state || 'to_ask'));
+    const saidNo = booked.filter(([, x]) => x.reminder_no_at);
     const need = Number(j.needed) || 1;
     let pill;
     if (j.status === 'cancelled') pill = '<span class="pill pass">Cancelled</span>';
@@ -276,6 +294,9 @@
       '<div class="jhead"><div><h3 class="jtitle">' + esc(title) + (j.sample ? ' <span class="u10 pill ex">Example</span>' : '') + '</h3>' +
         '<p class="jsub">Need ' + need + ' ' + roleWord(j.role, need) + '</p></div>' + pill + '</div>' +
       (j.details ? '<p class="jdetails">' + esc(j.details) + '</p>' : '') +
+      (j.sample || dateGone(j) || j.status === 'cancelled' ? '' : '<div class="jpriv"><span class="meta">' + (j.address ? 'For the person you book: ' + esc(j.address) + (j.brief ? ' · ' + esc(j.brief) : '') : 'No address yet. Only the person you book gets it.') + '</span>' +
+        '<button class="linkbtn" type="button" data-jact="priv"' + J + '>' + (j.address ? 'Edit' : 'Add address') + '</button></div>') +
+      (saidNo.length ? '<div class="draftnote warn"><span>' + esc(listJoin(saidNo.map(([pid, x]) => first(x.name || (crewById(pid) || {}).name) || 'Someone'))) + ' replied NO to the reminder. Call them now.</span></div>' : '') +
       askNote + tellNote +
       '<div class="jmeta">' + meta.map(m => '<span>' + esc(m) + '</span>').join('') + '</div>' +
       group('Booked', booked) + group('Available. Call them with the brief', yes) + group(j.status === 'draft' ? 'To ask' : 'Waiting', waiting) + group('Not available', no) +
@@ -286,8 +307,11 @@
 
   function renderJobs(){
     // A filled or cancelled job stays up top until everyone on it has been told.
-    const active = jobs.filter(j => !isPastJob(j) || pendingNotices(j) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.time).localeCompare(String(b.time)));
-    const past = jobs.filter(j => isPastJob(j) && !(pendingNotices(j) > 0)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    // So does one where a booked person answered NO to the reminder and the job hasn't happened yet.
+    const callNeeded = j => !j.sample && !dateGone(j) && j.status !== 'cancelled' && Object.values(j.people || {}).some(x => x.state === 'booked' && x.reminder_no_at);
+    const up = j => !isPastJob(j) || pendingNotices(j) > 0 || callNeeded(j);
+    const active = jobs.filter(up).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.time).localeCompare(String(b.time)));
+    const past = jobs.filter(j => !up(j)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     $('jobsList').innerHTML = active.length ? active.map(jobCard).join('')
       : '<div class="empty"><b>No open jobs</b>Tap Job available to send one. Your crew gets the message, and whoever says yes shows up here.</div>';
     $('pastWrap').hidden = !past.length;
@@ -317,13 +341,15 @@
         // Booking someone: send them a written confirmation. If that fills the job, tell the others too.
         const nb = Object.entries(before.people || {}).filter(([p, x]) => x.state === 'booked' && p !== pid).length + 1;
         const items = [{ kind: 'booked', pid }];
+        if (canText(crewById(pid))) items.push({ kind: 'details', pid });
         if (nb >= (Number(before.needed) || 1) && before.status !== 'cancelled') items.push({ kind: 'filled' });
         openNotices(id, items, 'booked');
       });
       return;
     }
     const act = a.dataset.jact;
-    if (act === 'confirm') return openNotices(id, [{ kind: 'booked', pid }], 'booked');
+    if (act === 'confirm') { const x = ((jobs.find(j => j.id === id) || {}).people || {})[pid] || {}; return openNotices(id, [{ kind: 'booked', pid }].concat(owesDetails(pid, x) ? [{ kind: 'details', pid }] : []), 'booked'); }
+    if (act === 'priv') return openPriv(id);
     if (act === 'notify') { const j = jobs.find(x => x.id === id); if (j) openNotices(id, noticeItemsFor(j)); return; }
     if (act === 'emailed') {
       const j = jobs.find(x => x.id === id); if (!j) return;
@@ -614,15 +640,29 @@
 
   /* ---------- "let people know" sheet ---------- */
   const nameOf = r => r.x.name || r.p.name || '';
-  const toldField = kind => kind === 'booked' ? 'confirmed_at' : kind + '_told_at';
+  const toldField = kind => kind === 'booked' ? 'confirmed_at' : kind === 'details' ? 'details_sent_at' : kind + '_told_at';
+  const onePerson = kind => kind === 'booked' || kind === 'details';
   function listJoin(a){ return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
   function blockRecips(j, it){
-    if (it.kind === 'booked') { const x = (j.people || {})[it.pid]; return x ? [{ pid: it.pid, x, p: crewById(it.pid) || {} }] : []; }
+    if (onePerson(it.kind)) { const x = (j.people || {})[it.pid]; return x ? [{ pid: it.pid, x, p: crewById(it.pid) || {} }] : []; }
     // Someone just booked in this sheet may still read as "yes" for a moment; never tell them it's filled.
     const skip = new Set(nt ? nt.items.filter(i => i.kind === 'booked').map(i => i.pid) : []);
     return noticeRecipients(j, it.kind).filter(r => !skip.has(r.pid));
   }
+  // The address and brief, by text, only to the person booked.
+  function detailsBlock(j, it){
+    const r = blockRecips(j, it)[0]; if (!r) return '';
+    const nm = first(nameOf(r)) || 'them', sent = !!r.x.details_sent_at, J = esc(j.id);
+    if (!String(j.address || '').trim()) return '<div class="ntitem"><p class="label">Job details for ' + esc(nm) + '</p>' +
+      '<p class="ntto">Add the address and brief, and ' + esc(nm) + ' gets them by text. Only the person you book sees them.</p>' +
+      '<div class="acts"><button class="btn small solid" type="button" data-jpriv="' + J + '">Add address and brief</button></div></div>';
+    return '<div class="ntitem' + (sent ? ' sent' : '') + '"><p class="label">Job details for ' + esc(nm) + '</p><p class="ntto">To ' + esc(nm) + ' only</p>' +
+      '<p class="ntmsg">' + esc(detailsSms(j, nm)) + '</p>' +
+      (sent ? '<p class="ntsent">Texted</p>' : '<div class="acts"><button class="btn small solid" type="button" data-ntext="details" data-pid="' + esc(it.pid) + '">Text ' + esc(nm) + '</button>' +
+        '<button class="btn small" type="button" data-jpriv="' + J + '">Edit</button></div>') + '</div>';
+  }
   function noticeBlock(j, it){
+    if (it.kind === 'details') return detailsBlock(j, it);
     const recips = blockRecips(j, it); if (!recips.length) return '';
     const f = toldField(it.kind);
     const byText = recips.filter(r => canText(r.p)), rest = recips.filter(r => !canText(r.p));
@@ -669,7 +709,7 @@
     const bkName = bk ? first(((j.people || {})[bk.pid] || {}).name || (crewById(bk.pid) || {}).name) : '';
     let title, sub;
     if (kinds.includes('cancelled')) { title = 'Job cancelled'; sub = 'Tell everyone who was asked that they don’t need to hold the time.'; }
-    else if (nt.lead === 'booked' && bkName) { title = bkName + ' is booked'; sub = 'Send the confirmation so it’s in writing.' + (kinds.includes('filled') ? ' Everyone you need is booked now, so tell the others too.' : ''); }
+    else if (nt.lead === 'booked' && bkName) { title = bkName + ' is booked'; sub = (kinds.includes('details') ? 'Send the confirmation and the job details so it’s in writing.' : 'Send the confirmation so it’s in writing.') + (kinds.includes('filled') ? ' Everyone you need is booked now, so tell the others too.' : ''); }
     else if (kinds.includes('filled')) { title = 'Job filled'; sub = bk ? 'Send the confirmation, then tell the others so they don’t hold the time.' : 'Tell the others so they don’t hold the time.'; }
     else { title = 'Send confirmations'; sub = 'So each booking is in writing.'; }
     $('ntTitle').textContent = title; $('ntSub').textContent = sub;
@@ -683,11 +723,13 @@
     openSheet('noticeSheet'); return true;
   }
   $('ntList').addEventListener('click', e => {
+    const pv = e.target.closest('[data-jpriv]');
+    if (pv) return openPriv(pv.dataset.jpriv);
     const tb = e.target.closest('[data-ntext]');
     if (tb && nt && !tb.disabled) {
       const j = jobs.find(x => x.id === nt.id); if (!j) return;
       const kind = tb.dataset.ntext, f = toldField(kind);
-      const it = nt.items.find(i => i.kind === kind && (kind !== 'booked' || i.pid === tb.dataset.pid)); if (!it) return;
+      const it = nt.items.find(i => i.kind === kind && (!onePerson(kind) || i.pid === tb.dataset.pid)); if (!it) return;
       const pids = blockRecips(j, it).filter(r => canText(r.p) && !r.x[f]).map(r => r.pid);
       if (pids.length) sendTexts(nt.id, kind, pids, tb).then(r => textsToast(r));
       return;
@@ -705,10 +747,28 @@
     if (a.target === '_blank') toast('Your email is open. Press Send there.');
   });
 
+  /* ---------- address and brief: only for the person booked ---------- */
+  let pv = null; // { id, back }: back is the "let people know" sheet to return to
+  function openPriv(id){
+    const j = jobs.find(x => x.id === id); if (!j) return;
+    pv = { id, back: nt && nt.id === id ? { items: nt.items, lead: nt.lead } : null };
+    $('pv-address').value = j.address || ''; $('pv-brief').value = j.brief || '';
+    $('pv-result').textContent = ''; $('pv-result').className = 'result';
+    closeSheets(); openSheet('privSheet');
+  }
+  $('pv-save').addEventListener('click', async () => {
+    if (!pv) return;
+    const { id, back } = pv;
+    if (!(await updateJob(id, { address: $('pv-address').value.trim(), brief: $('pv-brief').value.trim() }))) return;
+    pv = null; closeSheets();
+    if (!(back && openNotices(id, back.items, back.lead))) toast('Saved');
+  });
+
   /* ---------- new job sheet ---------- */
   const nj = { city: null, role: 'any', needed: 1, excluded: new Set() };
   function njCandidates(){ return approved().filter(p => worksIn(p, nj.city) && roleMatch(p.role, nj.role)).sort((a, b) => (SPEED[a.response_time] ?? 3) - (SPEED[b.response_time] ?? 3) || a.name.localeCompare(b.name)); }
   function njDraft(){ return { city: nj.city, role: nj.role, date: $('nj-date').value, time: $('nj-time').value, details: $('nj-details').value.trim(), needed: nj.needed }; }
+  const njPrivate = () => { const o = {}, a = $('nj-address').value.trim(), b = $('nj-brief').value.trim(); if (a) o.address = a; if (b) o.brief = b; return o; };
   function renderNJ(){
     const counts = locCounts();
     const cities = [...new Set(BASE_CITIES.concat(Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b))))];
@@ -785,9 +845,9 @@
     const map = {};
     picked.forEach(p => { const sent = emailed.includes(p); map[p.id] = Object.assign({ name: p.name, phone: p.phone, state: sent ? 'asked' : 'to_ask' }, sent ? { asked_at: now, via: 'email' } : {}); });
     const id = 'j' + d.date.replace(/-/g, '') + '-' + cityKey(d.city).replace(/[^a-z]+/g, '').slice(0, 10) + '-' + Math.random().toString(36).slice(2, 7);
-    const job = Object.assign(d, { status: emailed.length ? 'sent' : 'draft', people: map, created_at: now, created_by: 'page' }, emailed.length ? { sent_at: now, sent_by: tx.length ? 'text+email' : 'email' } : {});
+    const job = Object.assign(d, njPrivate(), { status: emailed.length ? 'sent' : 'draft', people: map, created_at: now, created_by: 'page' }, emailed.length ? { sent_at: now, sent_by: tx.length ? 'text+email' : 'email' } : {});
     jobsCol.doc(id).set(job).then(async () => {
-      closeSheets(); setView('jobs'); $('nj-details').value = ''; $('nj-time').value = ''; nj.excluded.clear(); nj.needed = 1;
+      closeSheets(); setView('jobs'); $('nj-details').value = ''; $('nj-time').value = ''; $('nj-address').value = ''; $('nj-brief').value = ''; nj.excluded.clear(); nj.needed = 1;
       if (!tx.length) return toast(emailed.length ? 'Your email is open. Press Send there.' : 'Job saved. Text each person from the job card.');
       textsToast(await sendTexts(id, 'offer', tx.map(p => p.id)), emailed.length ? 'Your email is open. Press Send there.' : '');
     }).catch(writeFail);

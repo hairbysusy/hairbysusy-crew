@@ -279,6 +279,11 @@ details.past[open] summary::before{content:"▾ ";}
 .pickhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 10px}
 .pickhead .label{margin:0}
 .pickall{display:flex;gap:16px}
+.jpriv{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:10px 0 0}
+.privbox summary{cursor:pointer;color:var(--lavender);font-size:14px}
+.privbox[open] summary{margin-bottom:4px}
+.draftnote.warn{background:rgba(255,122,156,.1);border-color:rgba(255,122,156,.45)}
+.prow.alert{border-color:var(--danger);background:rgba(255,122,156,.08)}
 body{padding-bottom:env(safe-area-inset-bottom)}
 
 /* A client's voice note: the button on the job, and the player bar at the bottom of the screen */

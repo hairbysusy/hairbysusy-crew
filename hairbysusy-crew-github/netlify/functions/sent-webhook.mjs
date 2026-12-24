@@ -94,11 +94,16 @@ async function onText(p) {
     if (x.reply_at && x.reply_at > at) { outcome = 'older'; return cur; } // an earlier text arriving late
     const y = { ...x, reply: text, reply_id: id, reply_at: at, replied_at: at, reply_via: 'text' };
     if ((kind === 'yes' || kind === 'no') && ['asked', 'yes', 'no'].includes(x.state)) { y.state = kind; outcome = kind; }
+    // Booked, reminded the day before: YES means still on, NO needs a call. A text never unbooks anyone.
+    if ((kind === 'yes' || kind === 'no') && x.state === 'booked' && x.reminded_at && at >= x.reminded_at && !x.reconfirmed_at && !x.reminder_no_at) {
+      if (kind === 'yes') { y.reconfirmed_at = at; outcome = 'still_on'; } else { y.reminder_no_at = at; outcome = 'no_to_reminder'; }
+    }
     return checkSize({ ...cur, people: { ...cur.people, [pid]: y } });
   });
   if (saved === null) outcome = 'gone';
   if (!['duplicate', 'older', 'gone'].includes(outcome)) {
-    await log(outcome === 'yes' ? 'texted YES' : outcome === 'no' ? 'texted NO' : 'texted a reply', 'jobs/' + job.id + '/' + pid, outcome === 'saved' ? text.slice(0, 200) : '');
+    const what = { yes: 'texted YES', no: 'texted NO', still_on: 'confirmed still on', no_to_reminder: 'replied NO to the reminder' }[outcome] || 'texted a reply';
+    await log(what, 'jobs/' + job.id + '/' + pid, outcome === 'saved' ? text.slice(0, 200) : '');
   }
   return outcome;
 }

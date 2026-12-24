@@ -120,6 +120,11 @@
       <div class="f"><label for="nj-time">Call time</label><input type="time" id="nj-time"></div>
     </div>
     <div class="u6 f"><label for="nj-details">Details <span class="opt">optional</span></label><textarea id="nj-details" rows="2" maxlength="120" placeholder="Knotless braids, waist length. Inglewood. Pay $300"></textarea><p class="meta">The style, the area and the pay go in the text. Keep the exact address for the person you book.</p></div>
+    <details class="u6 privbox"><summary>Address and brief for the person you book <span class="opt">optional</span></summary>
+      <div class="u3 f"><label for="nj-address">Address</label><input id="nj-address" maxlength="120" autocomplete="off" placeholder="250 Bedford Ave, Studio 4, Brooklyn, NY 11211"></div>
+      <div class="u3 f"><label for="nj-brief">Brief</label><textarea id="nj-brief" rows="2" maxlength="160" placeholder="Ask for Dana at the front desk. Bring your own tools."></textarea></div>
+      <p class="meta">Only the person you book gets this, by text after the confirmation. You can add it later on the job.</p>
+    </details>
     <p class="u5 label" id="nj-msgLabel">The email they'll get</p>
     <div class="msg" id="nj-msg"></div>
     <button type="button" class="moreline" id="nj-moreBtn" aria-expanded="false" aria-controls="nj-more"><span id="nj-goes">Goes to everyone</span><span class="chg">Change</span></button>
@@ -245,6 +250,20 @@
 </div>
 
 <!-- LET PEOPLE KNOW SHEET -->
+<div class="scrim" id="privSheet" role="dialog" aria-modal="true" aria-labelledby="privTitle">
+  <div class="sheet">
+    <div class="grabber"></div>
+    <h2 id="privTitle">Address and brief</h2>
+    <p class="sub">Only the person you book gets this, by text after the confirmation. Everyone you ask sees only the city, the date and the details.</p>
+    <div class="f"><label for="pv-address">Address</label><input id="pv-address" maxlength="120" autocomplete="off" placeholder="250 Bedford Ave, Studio 4, Brooklyn, NY 11211"></div>
+    <div class="u6 f"><label for="pv-brief">Brief <span class="opt">optional</span></label><textarea id="pv-brief" rows="3" maxlength="160" placeholder="Ask for Dana at the front desk. Bring your own tools. Pay $300"></textarea></div>
+    <div class="result" id="pv-result" role="status"></div>
+    <div class="u9 sheetfoot">
+      <button class="btn" type="button" data-close>Close</button>
+      <button class="btn solid" type="button" id="pv-save">Save</button>
+    </div>
+  </div>
+</div>
 <div class="scrim" id="noticeSheet" role="dialog" aria-modal="true" aria-labelledby="ntTitle">
   <div class="sheet">
     <div class="grabber"></div>

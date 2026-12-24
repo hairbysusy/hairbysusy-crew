@@ -27,7 +27,7 @@ import { getVoice } from '../lib/book/voice.mjs';
 import { clientLink, stylistLink, linksReady } from '../lib/book/links.mjs';
 import { teamChange, FlowError, JOB_ID_RE, PID_RE } from '../lib/book/flow.mjs';
 import {
-  TEMPLATES, MAX_PER_REQUEST, textsReady, whyNotTextable, usNumber, offerParams, noticeParams, welcomeParams, sendAll, sendText, hasDate,
+  TEMPLATES, MAX_PER_REQUEST, textsReady, whyNotTextable, usNumber, offerParams, noticeParams, welcomeParams, detailsParams, sendAll, sendText, hasDate,
 } from '../lib/team/texts.mjs';
 
 const SESSION_COOKIE = '__Host-hbs_s';
@@ -296,14 +296,17 @@ async function clientChange(body, user, context) {
 /* ---------------- job texts (Sent) ---------------- */
 
 // kind: offer (the job itself, to people not asked yet), booked (the written confirmation),
-// filled (to the others, once everyone needed is booked), cancelled (to everyone still holding the time).
-const TEXT_KINDS = new Set(['offer', 'booked', 'filled', 'cancelled']);
-const TOLD = { booked: 'confirmed_at', filled: 'filled_told_at', cancelled: 'cancelled_told_at' };
+// details (the address and brief, to the booked person only), filled (to the others, once everyone
+// needed is booked), cancelled (to everyone still holding the time). The day-before reminder is sent
+// by job-reminders.mjs.
+const TEXT_KINDS = new Set(['offer', 'booked', 'details', 'filled', 'cancelled']);
+const TOLD = { booked: 'confirmed_at', details: 'details_sent_at', filled: 'filled_told_at', cancelled: 'cancelled_told_at' };
 
 function wantsText(kind, x) {
   const st = x.state || 'to_ask';
   if (kind === 'offer') return st === 'to_ask';
   if (kind === 'booked') return st === 'booked' && !x.confirmed_at;
+  if (kind === 'details') return st === 'booked' && !x.details_sent_at;
   if (kind === 'filled') return (st === 'yes' || st === 'asked') && !x.filled_told_at;
   return ['booked', 'yes', 'asked'].includes(st) && !x.cancelled_told_at;
 }
@@ -325,6 +328,8 @@ async function sendJobTexts(body, user, context) {
   if (!hasDate(d)) throw new Invalid('job has no date');
   if (kind === 'offer' && (d.status === 'cancelled' || d.status === 'filled')) throw new Invalid('job closed');
   if (kind === 'cancelled' && d.status !== 'cancelled') throw new Invalid('job not cancelled');
+  if (kind === 'details' && d.status === 'cancelled') throw new Invalid('job closed');
+  if (kind === 'details' && !String(d.address || '').trim()) throw new Invalid('job has no address');
   if (d.date && d.date < new Date(Date.now() - 86400000).toISOString().slice(0, 10)) throw new Invalid('job date passed');
 
   const byId = new Map(crew.map((r) => [r.id, r.doc]));
@@ -337,7 +342,7 @@ async function sendJobTexts(body, user, context) {
     items.push({
       to: usNumber(p.phone),
       template: TEMPLATES[kind],
-      parameters: kind === 'offer' ? offerParams(d, p) : noticeParams(d, p),
+      parameters: kind === 'offer' ? offerParams(d, p) : kind === 'details' ? detailsParams(d, p) : noticeParams(d, p),
       key: 'hbs-' + kind + '-' + id + '-' + pid, // the same text never goes to the same person twice
     });
     order.push(pid);

@@ -26,6 +26,8 @@ export const TEMPLATES = {
   cancelled: '8d616b16-c2db-461b-b48a-042b756c129e', // HBS job cancelled
   application: '5fda2b27-2c9b-427f-b6e5-5c8b0af0b716', // HBS new application (to Susy and Victor)
   welcome: 'f0be3600-f0a5-493b-9bd7-59c59410216e', // HBS approved: the welcome, which is also the opt-in confirmation
+  details: 'b2e9fa01-1018-420a-98b0-93c04c716fa7', // HBS job details: the address and brief, to the booked person only
+  reminder: '700334fe-d63a-4443-83f8-98a3bcaad43f', // HBS reminder: the day before the job, reply YES to confirm
 };
 
 // On since Dec 24, 2026: the carriers approved the registration and Sent gave the profile its number.
@@ -102,6 +104,13 @@ export function offerParams(job, person) {
 }
 export const noticeParams = (job, person) => ({ name: firstName(person.name), city: cityName(job.city), when: whenOf(job) });
 export const welcomeParams = (person) => ({ name: firstName(person.name) });
+// The address and brief go only to the person booked. Without a brief, Susy gives it on the call.
+export function detailsParams(job, person) {
+  const address = plain(job.address, 120).replace(/[\s.,;:]+$/, '');
+  let brief = plain(job.brief, 160);
+  if (brief && !/[.!?]$/.test(brief)) brief += '.';
+  return { name: firstName(person.name), when: whenOf(job), address, brief: brief || 'Susy will call you with the brief.' };
+}
 
 /* ---------------- sending ---------------- */
 
@@ -188,7 +197,7 @@ export function jobForReply(jobs, pid, today) {
     if (d.status === 'cancelled' || d.sample) continue;
     if (d.status === 'filled' && x.state !== 'booked') continue;
     if (!d.date || d.date < today) continue;
-    const at = String(x.asked_at || d.sent_at || '');
+    const at = String([x.asked_at, x.confirmed_at, x.details_sent_at, x.reminded_at].filter(Boolean).map(String).sort().pop() || d.sent_at || '');
     const rank = (x.via === 'text' ? '1' : '0') + at;
     if (!best || rank > bestRank) { best = { job: j, at }; bestRank = rank; }
   }
