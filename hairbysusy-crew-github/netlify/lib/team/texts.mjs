@@ -26,9 +26,9 @@ export const TEMPLATES = {
   application: '5fda2b27-2c9b-427f-b6e5-5c8b0af0b716', // HBS new application (to Susy and Victor)
 };
 
-// Off until the carriers approve the registration and Sent gives the profile its number.
-// Switching it on is a one-line change here, published like any other.
-export const TEXTS_ON = false;
+// On since Dec 24, 2026: the carriers approved the registration and Sent gave the profile its number.
+// Switching it off again is a one-line change here, published like any other.
+export const TEXTS_ON = true;
 
 export const textsReady = () => TEXTS_ON && Boolean(env('SENT_API_KEY'));
 
